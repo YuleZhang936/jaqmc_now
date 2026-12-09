@@ -1,0 +1,17 @@
+workflow:
+  save_path: runs/closed_shell/h2/spectrum
+lit:
+  ground:
+    checkpoint_path: runs/closed_shell/h2/ground
+  channels:
+    roots: 2
+    active_orbitals: 18
+    basis: aug-cc-pvqz
+  omega:
+    values: [
+      0.4, 0.46, 0.46475, 0.465, 0.46525, 0.4655, 0.46575, 0.466,
+      0.46625, 0.4665, 0.46675, 0.467, 0.46725, 0.4675, 0.46775, 0.468,
+      0.46825, 0.4685, 0.46875, 0.469, 0.46925, 0.4695, 0.46975, 0.47,
+      0.47025, 0.4705, 0.47075, 0.471, 0.47125, 0.4715, 0.47175, 0.472,
+      0.47225, 0.4725, 0.47275, 0.55, 0.7,
+    ]

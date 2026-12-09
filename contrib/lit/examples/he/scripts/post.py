@@ -86,8 +86,10 @@ with np.load(RAW_PATH) as raw, np.load(FIT_PATH) as fit:
     omega = np.asarray(raw["omega"], dtype=np.float64)
     signed_lit = np.asarray(raw["signed_lit"], dtype=np.float64)[0]
     broadened = np.asarray(raw["broadened"], dtype=np.float64)[0]
-    fidelity = np.asarray(raw["fidelity"], dtype=np.float64)[0]
-    ess_fraction = np.asarray(raw["reweight_ess_fraction"], dtype=np.float64)[0]
+    residual = np.asarray(raw["equation_relative_residual"], dtype=np.float64)[0]
+    exterior = raw.get("exterior_residual_squared_fraction")
+    if exterior is not None:
+        exterior = np.asarray(exterior, dtype=np.float64)[0]
     standard_error = np.asarray(raw["signed_lit_standard_error"], dtype=np.float64)[0]
     eta = float(np.asarray(raw["eta"]).item())
 
@@ -116,8 +118,8 @@ with np.load(RAW_PATH) as raw, np.load(FIT_PATH) as fit:
                 "signed_lit_z",
                 "broadened_eta_over_pi_lit_z",
                 "signed_lit_standard_error_z",
-                "fidelity_z",
-                "reweight_ess_fraction_z",
+                "equation_relative_residual_z",
+                "exterior_residual_squared_fraction_z",
                 "article_fit_k1_b0_z",
             )
         )
@@ -129,8 +131,8 @@ with np.load(RAW_PATH) as raw, np.load(FIT_PATH) as fit:
                     f"{signed_lit[index]:.12e}",
                     f"{broadened[index]:.12e}",
                     f"{standard_error[index]:.12e}",
-                    f"{fidelity[index]:.12e}",
-                    f"{ess_fraction[index]:.12e}",
+                    f"{residual[index]:.12e}",
+                    f"{exterior[index]:.12e}" if exterior is not None else "",
                     f"{fitted_lit[index]:.12e}" if fit_mask[index] else "",
                 )
             )
@@ -162,7 +164,7 @@ with np.load(RAW_PATH) as raw, np.load(FIT_PATH) as fit:
         writer.writerow(
             (
                 "1s^2 1S0 -> 1s2p 1P1",
-                "reportable",
+                "fitted",
                 f"{energy:.12f}",
                 f"{energy_ev:.12f}",
                 f"{energy_jk_se:.12e}",
@@ -178,7 +180,7 @@ with np.load(RAW_PATH) as raw, np.load(FIT_PATH) as fit:
             writer.writerow(
                 (
                     f"1s^2 1S0 -> {label}",
-                    "not_reportable_from_this_spectrum",
+                    "reference_only",
                     "",
                     "",
                     "",
@@ -240,15 +242,19 @@ with np.load(RAW_PATH) as raw, np.load(FIT_PATH) as fit:
             (
                 "# He z-axis LIT report",
                 "",
-                "## Production output",
+                "## Computed spectrum",
                 "",
                 f"- Raw spectrum: `{display_path(RAW_PATH)}`",
                 f"- Grid: {omega.size} points, {omega[0]:.3f}-{omega[-1]:.3f} Ha",
                 f"- eta: {eta:.3f} Ha",
-                f"- fidelity range: {np.min(fidelity):.9f}-{np.max(fidelity):.9f}",
-                f"- minimum ESS fraction: {np.min(ess_fraction):.9f}",
+                f"- relative residual {residual.min():.5g} to {residual.max():.5g}",
+                *(
+                    [f"- max exterior share of squared residual {exterior.max():.5g}"]
+                    if exterior is not None
+                    else []
+                ),
                 "",
-                "## Reportable transition",
+                "## Local line fit",
                 "",
                 "Article single-width, ordinary unweighted least-squares fit with "
                 "K=1, constant background, and the 0.750-0.830 Ha local window.",
@@ -260,16 +266,9 @@ with np.load(RAW_PATH) as raw, np.load(FIT_PATH) as fit:
                 f"- jackknife SE: energy {energy_jk_se:.3e} Ha; I_zn "
                 f"{i_z_jk_se:.3e}; f {oscillator_strength_jk_se:.3e}",
                 "",
-                "The standard JaQMC output leaves oscillator_strengths unavailable "
-                "because only z was computed. The reported f uses exact atomic "
-                "isotropy (I_xn = I_yn = I_zn), not a silent zero-fill.",
-                "",
-                "## Higher lines",
-                "",
-                "Do not report higher excitation energies or oscillator strengths "
-                "from this run. Model-order/background sweeps do not give stable "
-                "higher line centers, and the raw curve contains no resolved 3p or "
-                "4p peak at the NIST validation positions.",
+                "The isotropic oscillator strength uses I_xn = I_yn = I_zn. "
+                "The jackknife measures integration uncertainty for the fitted "
+                "response space. The full-space residual is reported above.",
             )
         )
         + "\n"

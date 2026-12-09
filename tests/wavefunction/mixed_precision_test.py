@@ -466,3 +466,25 @@ class TestWavefunctionPrecisionEvaluation:
         _assert_precision_primal_and_derivatives(
             spinor_eval, mhpo_params, plane, lambda x: x, lap_atol=0.1
         )
+
+
+def test_logdet_common_node_has_zero_amplitude() -> None:
+    """All orbital determinants can underflow together in the ionization tail."""
+    result = cast(dict[str, jax.Array], LogDet().apply({}, jnp.zeros((3, 2, 2))))
+    assert result["sign_logpsi"] == 0
+    assert jnp.isneginf(result["logpsi"])
+
+
+def test_logdet_underflow_scale_preserves_logarithm_and_derivative() -> None:
+    with jax.enable_x64():
+        m = jnp.array([[2.0, 0.25], [0.3, 1.0]], dtype=jnp.float64)
+
+        def value(t: jax.Array) -> jax.Array:
+            output = cast(
+                dict[str, jax.Array], LogDet().apply({}, (m * jnp.exp(t))[None])
+            )
+            return output["logpsi"]
+
+        actual, derivative = jax.value_and_grad(value)(-400.0)
+        np.testing.assert_allclose(actual, np.linalg.slogdet(m)[1] - 800, atol=1e-11)
+        np.testing.assert_allclose(derivative, 2, atol=1e-12)

@@ -7,7 +7,7 @@ results, tables, reports, or figures are checked in.
 ## Contents
 
 - `config/ground.yml`: He ground-state training configuration.
-- `config/lit.yml`: eight-GPU z-axis LIT configuration.
+- `config/lit.yml`: shared-space z-axis LIT configuration.
 - `config/invert.yml`: one-pole, constant-background inversion configuration.
 - `scripts/run_calculation.sh`: ground-state and LIT GPU calculation.
 - `scripts/reproduce_postprocessing.sh`: inversion, tables, report, and figures.
@@ -45,8 +45,8 @@ jaqmc lit invert \
 
 ## Run the calculation
 
-The configuration uses eight visible GPUs, 1024 response walkers per device,
-and a 601-point frequency grid. The full calculation is expensive.
+The response uses one process and 601 frequencies spaced by 0.00025 Ha.
+The checkpoint supplies the ground wavefunction and its geometry.
 
 ```bash
 contrib/lit/examples/he/scripts/run_calculation.sh
@@ -55,7 +55,7 @@ contrib/lit/examples/he/scripts/run_calculation.sh
 The script refuses to overwrite an existing run. Its primary outputs are:
 
 - `runs/he_lit/ground`: ground-state checkpoints and logs.
-- `runs/he_lit/lit`: LIT checkpoints, logs, and `lit_spectrum.npz`.
+- `runs/he_lit/lit`: resolved response configuration and `lit_spectrum.npz`.
 
 Use `CUDA_VISIBLE_DEVICES` to select devices.
 

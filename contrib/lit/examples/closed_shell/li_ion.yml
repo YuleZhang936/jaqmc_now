@@ -1,0 +1,11 @@
+system:
+  atoms:
+  - symbol: Li
+    coords:
+    - 0
+    - 0
+    - 0
+    initialization:
+      local_charge: 1
+  total_charge: 1
+  s_z: 0

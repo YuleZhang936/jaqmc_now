@@ -1,0 +1,17 @@
+workflow:
+  seed: 3842
+lit:
+  axes: z
+  eta: 0.003
+  channels:
+    radius: 14.0
+    lmax: 1
+    inner_step: 0.6
+    outer_step: 0.16
+  response:
+    features: 112
+    train_power: 16
+    validation_power: 14
+    validation_groups: 4
+    batch_size: 128
+    rcond: 1.0e-08

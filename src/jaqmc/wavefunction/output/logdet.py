@@ -82,8 +82,30 @@ class LogDet(nn.Module):
                 jnp.complex64 if det_dtype == jnp.float32 else jnp.complex128
             )
         with jax.default_matmul_precision("float32"):
-            signs, logdets = jnp.linalg.slogdet(xs.astype(det_dtype))
-        logmax = jnp.max(logdets)  # logsumexp trick
+            matrices = xs.astype(det_dtype)
+            # LU can overflow its reciprocal pivot when an entire row is tiny.
+            # Only rescale rows in the underflow regime. Treating the scale as
+            # constant in AD preserves the log determinant and its derivatives.
+            magnitude = jax.lax.stop_gradient(jnp.max(jnp.abs(matrices), axis=-1))
+            scale = jnp.where(
+                (magnitude > 0) & (magnitude < jnp.sqrt(jnp.finfo(det_dtype).tiny)),
+                magnitude,
+                1,
+            )
+            zero = jnp.any(magnitude == 0, axis=-1)
+            scaled = matrices / scale[..., None]
+            nonsingular_rows = jnp.where(
+                zero[..., None, None], jnp.eye(xs.shape[-1], dtype=det_dtype), scaled
+            )
+            signs, logdets = jnp.linalg.slogdet(nonsingular_rows)
+            signs = jnp.where(zero, 0, signs)
+            logdets = jnp.where(
+                zero, -jnp.inf, logdets + jnp.sum(jnp.log(scale), axis=-1)
+            )
+        logmax = jnp.max(logdets)
+        # At a common node every log determinant is -inf. Subtracting zero
+        # leaves every exponential zero, including in the asymptotic tail.
+        logmax = jnp.where(jnp.isneginf(logmax), 0, logmax)
         if jnp.iscomplexobj(xs):
             return ComplexLogDetOutput(
                 logpsi=jnp.log(jnp.sum(signs * jnp.exp(logdets - logmax))) + logmax,

@@ -13,7 +13,7 @@ but it is deliberately not used to weight the article's fit objective.
 ``signed_lit`` is always taken from the full-pool ratio-of-sums estimator in
 each NPZ.  Matched jackknife pseudo-values are used only for optional
 uncertainty diagnostics; their arithmetic mean never replaces the full-pool
-result.  The stored fidelity-bound systematic error is added pointwise in
+result.  The stored systematic error monitor is added pointwise in
 quadrature to the archival covariance, but neither covariance contribution
 enters the ordinary least-squares line fit.
 """
@@ -405,7 +405,7 @@ def _load_systematic_error(
         raise ValueError(msg)
     if not np.all(valid):
         invalid_count = int(np.count_nonzero(~valid))
-        msg = f"{path}: {invalid_count} LIT points have invalid fidelity/D error bounds"
+        msg = f"{path}: invalid systematic error monitors at {invalid_count} points"
         raise ValueError(msg)
     if not np.all(np.isfinite(error)) or np.any(error < 0.0):
         msg = (

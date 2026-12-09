@@ -1,151 +1,104 @@
-# LIT spectra
+# Molecular NQS-LIT
 
-Electric-dipole Lorentz integral transform (LIT) calculations are provided by
-the optional `jaqmc-contrib-lit` contribution. Installing it adds a top-level
-`lit` command to JaQMC; the normal molecule training, evaluation, sampler, and
-checkpoint code paths do not import LIT. This package is experimental and is
-maintained independently from the JaQMC core API.
-
-Install from a source checkout with:
+From a JaQMC checkout, a fixed-nuclei dipole calculation uses a molecular
+ground checkpoint and a grid in Hartree.
 
 ~~~bash
 uv sync --package jaqmc-contrib-lit
 source .venv/bin/activate
+jaqmc molecule train --yml ground.yml workflow.save_path=runs/ground
+jaqmc lit run lit.ground.checkpoint_path=runs/ground \
+  lit.eta=0.003 'lit.omega.values=[0.46,0.47,0.70]' \
+  workflow.save_path=runs/lit
 ~~~
 
-After installation, `jaqmc --help` lists the `lit` command group, and
-`jaqmc lit --help` includes:
+A training directory supplies the newest `train_ckpt_*.npz`, its
+`train_config.yaml` and `train_stats.csv`. An explicit checkpoint file selects
+a particular step. The energy zero defaults to the mean of up to 1000 logged
+energies ending at that step. `lit.ground.energy` overrides it. Ground training
+and response solving can use different machines. The response runs in one
+process, with JAX evaluating the NQS and its derivatives and CPU libraries
+building the ion, propagating channels and solving least squares.
 
-~~~text
-run       Compute a molecular electric-dipole LIT spectrum.
-invert    Fit saved raw LIT archives on the CPU.
-~~~
+## Shared response space
 
-Without `jaqmc-contrib-lit`, these commands are absent and the rest of JaQMC
-remains usable.
+For each selected axis $a$, the real source is
+$S_a=(D_a-\langle D_a\rangle)\Psi_0$. The potential and electronic
+dipoles use the actual nuclear geometry. Inversion symmetry fixes the dipole
+center about the center of nuclear charge for an inversion eigenstate.
+Otherwise the training sample estimates it. The response satisfies
+$(H-E_0-\omega-i\eta)X_a=S_a$.
 
-## Run a spectrum
+1. Remove one electron and compute doublet ionic states in PySCF. A
+   one-electron ion is solved variationally on a multicenter quadrature with
+   the nuclear cusp imposed on its orbitals. Its reported ionic equation
+   defect is in Hartree. The compact cutoff is included in its overlap,
+   kinetic energy and transition moments. For a many-electron ion the CI
+   space retains occupied orbitals and enough low-energy virtuals for the
+   requested roots, including the rest of a degenerate frontier shell.
+   It uses spin-summed MP2
+   natural orbitals for the remaining correlation directions. The CI uses
+   unconfined Gaussian orbitals which are tapered when embedded in the
+   parent. The full residual measures the associated approximation.
+   Electronic transition densities and the nuclear geometry give the
+   monopole, dipole and quadrupole exterior potential.
+2. Inside the matching sphere, combine the restored NQS times compact
+   symmetric features, compact Slater–Jastrow features with radial readouts,
+   and ionic states times quintic radial splines and real spherical harmonics.
+   Cofactor sums antisymmetrize the outgoing electron with its spin block.
+   Radial hidden parameters are drawn once from the seed. Linear coefficients
+   are fitted at each frequency.
+3. Propagate the coupled radial system at complex energy with the Numerov
+   discretization. Eliminate one radial block at a time from the far wall
+   and reconstruct the channel amplitudes from the inner boundary. Match
+   the value, first derivative and second
+   derivative using the endpoint splines. The exterior ends at least 18
+   decay lengths beyond the interface and tapers smoothly to zero. The same
+   equation covers discrete lines and the single-ionization continuum.
+4. Integrate the full many-electron equation using randomized Sobol samples
+   with compact, diffuse, nuclear-cusp and electron-pair components. A thin
+   QR representation preserves inner scalar products across frequencies.
+   Exterior rows enter both the fit and independent validation. Each
+   validation group has a separate scramble.
 
-First train the ground-state wavefunction with the standard molecule workflow:
+`lit.axes` selects a subset of `xyz`. `lit.omega` accepts explicit
+`values` or `minimum`, `maximum` and `points`. Grid spacing and Lorentz
+half-width $\eta$ are independent inputs. `lit.channels` sets `basis`,
+`active_orbitals`, `roots`, `lmax`, `radius`, `inner_step` and
+`outer_step`. Selecting all members of a degenerate ionic multiplet
+retains its independent angular components in the exterior.
+`lit.response` sets the number of compact `features`, the
+base-two logarithms of the training and validation sample sizes, the number
+of validation groups, neural batch size and relative singular-value cutoff.
 
-~~~bash
-jaqmc molecule train --yml ground.yml \
-  workflow.save_path=./runs/ground
-~~~
+## Reading the numerical results
 
-Then run LIT using that checkpoint:
+The raw `lit_spectrum.npz` contains one row per axis. `signed_lit` is the
+stationary estimate
+$\mathrm{Im}[2S_a^T X_a-X_a^T(H-E_0-z)X_a]/(\eta\|\Psi_0\|^2)$
+with $z=\omega+i\eta$. The transpose in this functional is bilinear.
+`norm_lit` estimates $\|X_a\|^2/\|\Psi_0\|^2$ independently of that
+formula. For an exact solution the two expressions coincide.
+`equation_relative_residual` measures $\|(H-E_0-z)X_a-S_a\|/\|S_a\|$ on
+independent configurations. `residual_by_group` and
+`exterior_residual_squared_fraction` report the scramble variation and
+where the residual occurs.
 
-~~~bash
-jaqmc lit run --yml lit.yml \
-  workflow.save_path=./runs/lit \
-  lit.ground.checkpoint_path=./runs/ground
-~~~
-
-The LIT settings are grouped by responsibility. A compact configuration looks
-like:
-
-~~~yaml
-lit:
-  eta: 0.003
-  axes: x
-  output_filename: lit_spectrum.npz
-
-  omega:
-    minimum: 0.750
-    maximum: 0.900
-    points: 601
-
-  ground:
-    checkpoint_path: ./runs/ground
-    allow_untrained: false
-    energy: null
-    energy_steps: 32
-    burn_in: 150
-
-  source:
-    center_steps: 64
-    center_override: [0.0, 0.0, 0.0]
-    norm_override: null
-    burn_in: 150
-    floor: 0.0001
-    train_pool_batches: 512
-    eval_pool_batches: 64
-    pool_stride: 4
-    reuse_pool: true
-    save_pool: true
-    distillation_iterations: 3000
-
-  parallel:
-    mode: local_devices
-    train_batch_size_per_device: 1024
-    eval_batch_size_per_device: 1024
-
-  solver:
-    iterations: 6000
-    learning_rate: 0.002
-    reverse_kl_weight: 1.0
-    spring_epsilon: 0.001
-    spring_decay: 0.99
-    spring_damping_floor: 1.0e-12
-    sr_max_norm: 0.02
-    warm_start_omega: -3.674932217565499
-    warm_start_iterations: 1500
-    selection_interval: 100
-    log_interval: 100
-
-  continuation:
-    iterations: 6000
-    step_fraction: 0.2
-    step_growth_factor: 1.25
-    fidelity_retention: 0.95
-    ess_fraction_minimum: 0.05
-    minimum_step: null
-    maximum_points: 1000
-
-  ansatz:
-    determinants: 16
-    hidden_dims_single: [64, 64, 64, 64]
-    hidden_dims_double: [16, 16, 16, 16]
-    envelope: abs_isotropic
-    orbitals_spin_split: true
-~~~
-
-Use omega.values for an explicit strictly increasing grid instead of the
-minimum/maximum/points grid.
-
-The complete He input example is in `contrib/lit/examples/he`. It includes the
-ground-state, LIT, and inversion configurations plus executable calculation and
-postprocessing scripts. Raw spectra, logs, fits, tables, reports, figures,
-checkpoints, and source pools are generated under `runs/he_lit` and are not
-included in the package source.
-
-## Output and execution model
-
-lit_spectrum.npz contains the frequency grid, the signed LIT, the finite-width
-broadened diagnostic, held-out fidelity and reverse-KL values,
-importance-sampling diagnostics, error monitors, continuation records, and
-matched jackknife pseudo-values.
-
-The reported frequency scan is serial because each response state initializes
-the next frequency. parallel.mode: local_devices only shards the walkers for
-one frequency across devices controlled by one JAX process; it does not split
-the continuation chain. Configured global batches must be divisible by the
-local device count. Alternatively, per-device batch sizes are multiplied by
-that count.
-
-The current source-sector policy is deliberately narrow:
-
-- one-center atoms use an automatically diagnosed hard response parity
-  opposite to the restored ground state;
-- multi-center systems are accepted only when sector discovery returns C1.
-
-The response ansatz is independent of the ground-state ansatz. LIT-specific
-source pools, continuation checkpoints, and corrupt-checkpoint fallback live
-inside jaqmc-contrib-lit; they do not alter JaQMC's standard checkpoint format.
+`signed_lit_standard_error` and matched jackknife pseudo-values quantify
+validation quadrature uncertainty conditional on the fitted model.
+`error_bound_monitor` estimates $\|r\|^2/(\eta^2\|\Psi_0\|^2)$ for
+the stationary functional from the full residual $r$. This estimate itself
+has integration error. `ion_energies-ground_energy` gives the approximate
+channel thresholds. Basis size, matching radius and sampling convergence
+matter even for a well-determined linear solve. The exterior ansatz contains
+one distant electron and a compact residual ion. Double ionization requires
+additional asymptotic channels. The four-system benchmark inputs and numerical
+results are in {ghsrc}`contrib/lit/examples/closed_shell`. The cost of full CI
+in the chosen active space grows combinatorially with electron number.
 
 ## Fit saved LIT data
 
-The GPU workflow stops after writing the raw archive. Line count, starting
+The response workflow writes the raw archive. Line count, starting
 positions, bounds, and background order are explicit postprocessing
 hypotheses. For example:
 
