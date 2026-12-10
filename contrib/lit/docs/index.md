@@ -1,100 +1,131 @@
-# Molecular NQS-LIT
+# Frequency-shared molecular NQS–LIT
 
-From a JaQMC checkout, a fixed-nuclei dipole calculation uses a molecular
-ground checkpoint and a grid in Hartree.
+A dipole response calculation takes the trained ground-state FermiNet
+checkpoint, nuclear geometry and a frequency interval in Hartree.
 
-~~~bash
+```bash
 uv sync --package jaqmc-contrib-lit
 source .venv/bin/activate
-jaqmc molecule train --yml ground.yml workflow.save_path=runs/ground
-jaqmc lit run lit.ground.checkpoint_path=runs/ground \
-  lit.eta=0.003 'lit.omega.values=[0.46,0.47,0.70]' \
-  workflow.save_path=runs/lit
-~~~
+jaqmc lit run --yml contrib/lit/examples/he/config/lit.yml \
+  lit.ground.checkpoint_path=runs/ground workflow.save_path=runs/lit
+```
 
-A training directory supplies the newest `train_ckpt_*.npz`, its
-`train_config.yaml` and `train_stats.csv`. An explicit checkpoint file selects
-a particular step. The energy zero defaults to the mean of up to 1000 logged
-energies ending at that step. `lit.ground.energy` overrides it. Ground training
-and response solving can use different machines. The response runs in one
-process, with JAX evaluating the NQS and its derivatives and CPU libraries
-building the ion, propagating channels and solving least squares.
+The implementation follows the December 10, 2026 manuscript
+*频率共享的实空间神经量子态响应理论与完整训练方案*. The molecular Hamiltonian
+uses fixed nuclei, physical nuclear charges and all-electron Cartesian
+coordinates. Ground checkpoints must contain a real FermiNet with isotropic
+orbital envelopes. A directory selects the last checkpoint, a file selects
+its saved step. The energy offset defaults to the mean of the last 1,000
+available energy observations through that step. An explicit
+`lit.ground.energy` overrides it.
 
-## Shared response space
+## Neural space and driven equation
 
-For each selected axis $a$, the real source is
-$S_a=(D_a-\langle D_a\rangle)\Psi_0$. The potential and electronic
-dipoles use the actual nuclear geometry. Inversion symmetry fixes the dipole
-center about the center of nuclear charge for an inversion eigenstate.
-Otherwise the training sample estimates it. The response satisfies
-$(H-E_0-\omega-i\eta)X_a=S_a$.
+For an electronic Cartesian dipole $D_a$, the frozen source is
+$\Phi_a=(D_a-\langle D_a\rangle)\Psi_0$. The constant nuclear dipole
+cancels on centering. The source action includes both
+$(D_a-\langle D_a\rangle)(H-E_0)\Psi_0$ and
+$\sum_i\partial_{i,a}\Psi_0$, including the defect of an approximate ground
+state. Source centering is estimated once from independent guide samples.
 
-1. Remove one electron and compute doublet ionic states in PySCF. A
-   one-electron ion is solved variationally on a multicenter quadrature with
-   the nuclear cusp imposed on its orbitals. Its reported ionic equation
-   defect is in Hartree. The compact cutoff is included in its overlap,
-   kinetic energy and transition moments. For a many-electron ion the CI
-   space retains occupied orbitals and enough low-energy virtuals for the
-   requested roots, including the rest of a degenerate frontier shell.
-   It uses spin-summed MP2
-   natural orbitals for the remaining correlation directions. The CI uses
-   unconfined Gaussian orbitals which are tapered when embedded in the
-   parent. The full residual measures the associated approximation.
-   Electronic transition densities and the nuclear geometry give the
-   monopole, dipole and quadrupole exterior potential.
-2. Inside the matching sphere, combine the restored NQS times compact
-   symmetric features, compact Slater–Jastrow features with radial readouts,
-   and ionic states times quintic radial splines and real spherical harmonics.
-   Cofactor sums antisymmetrize the outgoing electron with its spin block.
-   Radial hidden parameters are drawn once from the seed. Linear coefficients
-   are fitted at each frequency.
-3. Propagate the coupled radial system at complex energy with the Numerov
-   discretization. Eliminate one radial block at a time from the far wall
-   and reconstruct the channel amplitudes from the inner boundary. Match
-   the value, first derivative and second
-   derivative using the endpoint splines. The exterior ends at least 18
-   decay lengths beyond the interface and tapers smoothly to zero. The same
-   equation covers discrete lines and the single-ionization continuum.
-4. Integrate the full many-electron equation using randomized Sobol samples
-   with compact, diffuse, nuclear-cusp and electron-pair components. A thin
-   QR representation preserves inner scalar products across frequencies.
-   Exterior rows enter both the fit and independent validation. Each
-   validation group has a separate scramble.
+The real basis $B$ consists of the three sources and $K$ frequency-independent
+neural functions. The response starts with copies of the ground two-stream
+FermiNet weights, separate trainable single-electron weights for the two
+spins, and independently initialized orbital heads. Each head sums products
+of spin-up and spin-down determinants with trainable weights, orbital
+projections and positive exponential decay rates. Presampling provides a
+fixed multiplicative normalization for each head. The default has 32 heads
+and 16 determinants per head. One orbital in each determinant starts at one
+of four lengths between 1 bohr and $\max(1,\sqrt{2\omega_{\max}}/\eta)$.
+The trial space and its Laplacian cover all electron coordinates, including
+ionization tails.
 
-`lit.axes` selects a subset of `xyz`. `lit.omega` accepts explicit
-`values` or `minimum`, `maximum` and `points`. Grid spacing and Lorentz
-half-width $\eta$ are independent inputs. `lit.channels` sets `basis`,
-`active_orbitals`, `roots`, `lmax`, `radius`, `inner_step` and
-`outer_step`. Selecting all members of a degenerate ionic multiplet
-retains its independent angular components in the exterior.
-`lit.response` sets the number of compact `features`, the
-base-two logarithms of the training and validation sample sizes, the number
-of validation groups, neural batch size and relative singular-value cutoff.
+For $A=H-E_0$ and $z=\omega+i\eta$, the response is $X=BC$. A coefficient
+pool estimates the overlap $S$, the symmetrized projection $h$ of $A$, and
+$b=\langle B|\Phi\rangle$. The three physical sources are orthogonalized
+first. The neural complement is rank-revealed in double precision. A chain-block standard error checks
+that every retained squared norm is resolved above zero on the coefficient pool.
+One Ritz decomposition evaluates $(h-zS)C=b$ across the grid. Network
+gradients use the implicit derivative of this linear equation, including
+the change in $C$, even at degenerate Ritz energies.
 
-## Reading the numerical results
+A separate loss pool estimates the strong residual $r=(A-z)BC-\Phi$.
+The thin QR factor of the weighted $[AB,B]$ yields $r^\dagger r$ without
+subtracting nearly equal Gram matrices. Using the first three columns of
+$B$ for $\Phi$ avoids duplicating them. The objective averages the mean
+and the maximum grid error. The polarization reduction uses the worst
+linear combination of all three sources, including complex polarization.
+The `lit.axes` setting selects the legacy diagonal output views and leaves
+the three-source training objective intact.
 
-The raw `lit_spectrum.npz` contains one row per axis. `signed_lit` is the
-stationary estimate
-$\mathrm{Im}[2S_a^T X_a-X_a^T(H-E_0-z)X_a]/(\eta\|\Psi_0\|^2)$
-with $z=\omega+i\eta$. The transpose in this functional is bilinear.
-`norm_lit` estimates $\|X_a\|^2/\|\Psi_0\|^2$ independently of that
-formula. For an exact solution the two expressions coincide.
-`equation_relative_residual` measures $\|(H-E_0-z)X_a-S_a\|/\|S_a\|$ on
-independent configurations. `residual_by_group` and
-`exterior_residual_squared_fraction` report the scramble variation and
-where the residual occurs.
+## Sampling, training and stopping
 
-`signed_lit_standard_error` and matched jackknife pseudo-values quantify
-validation quadrature uncertainty conditional on the fitted model.
-`error_bound_monitor` estimates $\|r\|^2/(\eta^2\|\Psi_0\|^2)$ for
-the stationary functional from the full residual $r$. This estimate itself
-has integration error. `ion_energies-ground_energy` gives the approximate
-channel thresholds. Basis size, matching radius and sampling convergence
-matter even for a well-determined linear solve. The exterior ansatz contains
-one distant electron and a compact residual ion. Double ionization requires
-additional asymptotic channels. The four-system benchmark inputs and numerical
-results are in {ghsrc}`contrib/lit/examples/closed_shell`. The cost of full CI
-in the chosen active space grows combinatorially with electron number.
+The generating density combines squared sources, squared neural heads and
+a normalized full-support guide with nominal weights 0.4, 0.4 and 0.2.
+The guide includes nuclear cusps, close electron pairs and algebraically
+decaying proposals for distant electrons. All integrations use the actual
+generating density and the same measured ground norm. Single-electron
+Gaussian proposals are mixed with whole-guide independence proposals.
+Fresh seeds separate coefficient, loss, monitoring and final blind pools.
+
+By default each Adam step uses 4,096 coefficient and 4,096 loss
+configurations from two independent sets of 1,024 chains. A sweep makes
+one proposal per electron. New chains warm up for 200 sweeps, then retain
+a draw every 10 sweeps. The initial learning rate is $10^{-4}$.
+The full grid is used after every network update.
+
+The width schedule is $8\eta,4\eta,2\eta,\eta$. The first three stages
+advance when the worst relative residual over frequencies and polarizations
+is at most 0.1 on the independent monitor. At the final width the loss
+also scales absolute residuals by the previous monitor's minimum model
+spectrum. An independent 65,536-configuration monitor runs every 500 steps.
+Each monitor writes `lit_monitor_<step>.npz` with that segment's parameters,
+Adam moments, density norms, coefficients and monitor uncertainty.
+The trainer rolls back statistically significant degradation and halves
+the learning rate. A statistically resolved plateau after at least 2,000
+updates triggers a doubled-sample cross-check before growing the bank.
+Persistent plateaus can double the stream widths and determinants. New
+capacity preserves the old functions on insertion. A rank failure inside
+a segment triggers a restart from its beginning with larger pools.
+`lit.response.max_pool_doublings` bounds memory use.
+
+`lit.response.max_steps` bounds update count. Exhausting it yields a
+diagnostic result at the requested final width, with the stage reached
+recorded in the archive. A shorter run can set this budget explicitly.
+
+## Independent accuracy checks
+
+After parameters are frozen, a fresh coefficient pool of 262,144
+configurations supplies final coefficients. Five fresh groups of 131,072
+configurations each evaluate those same coefficients. At each frequency the
+archive includes the independent norm $X^\dagger X$ and stationary spectrum
+$L_{\rm stat}=\mathrm{Im}(\Phi^T X+X^T\Phi-X^T(A-z)X)/\eta$, with
+bilinear transpose in the functional. A negative stationary eigenvalue
+fails the spectral check. The stored signed estimates preserve its sign.
+
+Let $G=\Phi^T\Phi$, $T=r^\dagger r$,
+$u=\lambda_{\max}(G^{-1/2}TG^{-1/2})$ and
+$\Delta L=\lambda_{\max}(T)/\eta^2$. Each grid point must satisfy
+$u\le 10^{-4}$ and
+$\Delta L\le (0.02/1.02)\lambda_{\min}(L_{\rm stat})$ with positive
+minimum eigenvalue. The group acceptance statistic is the 95th percentile
+of the bootstrapped maximum of both normalized errors over the entire
+grid. Resampling units are blocks of independent chains that retain all
+draws within their chains. The archive additionally records block error
+estimates, extreme residual contributions, a lag-one diagnostic and the
+ground-state mean-square energy defect. The bounds are conditional on
+the actual ground state, source and energy supplied.
+
+`stationary_tensor`, `norm_tensor` and `residual_tensor` have shape
+`(frequencies, 3, 3)` in Cartesian order. `worst_relative_residual` is
+$\sqrt{u}$. `blind_score_upper` gives the simultaneous upper score for
+each group, and `point_score_upper` retains the frequency detail.
+`training_history` records update, width multiplier, head count, retained
+rank, training loss, normalized monitor error, its standard error, learning
+rate and coefficient pool size. The archive also stores the trained heads,
+trunk, Ritz energies, coefficients and timings. The contraction timer covers
+the tensor and bootstrap evaluations within monitoring and blind evaluation. The older diagonal archive
+keys remain readable by `lit invert`.
 
 ## Fit saved LIT data
 
@@ -123,7 +154,7 @@ $$
 +\sum_{j=0}^{m}b_{aj}x(\omega)^j.
 $$
 
-Line centers are shared across response axes; transition strengths and
+Line centers are shared across response axes. Transition strengths and
 background coefficients are axis-specific. The fit accepts one fixed
 broadening width. For all three Cartesian axes, the output also reports
 

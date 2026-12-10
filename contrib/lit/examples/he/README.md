@@ -7,7 +7,7 @@ results, tables, reports, or figures are checked in.
 ## Contents
 
 - `config/ground.yml`: He ground-state training configuration.
-- `config/lit.yml`: shared-space z-axis LIT configuration.
+- `config/lit.yml`: full-space Galerkin training with z-axis spectrum output.
 - `config/invert.yml`: one-pole, constant-background inversion configuration.
 - `scripts/run_calculation.sh`: ground-state and LIT GPU calculation.
 - `scripts/reproduce_postprocessing.sh`: inversion, tables, report, and figures.
@@ -45,7 +45,7 @@ jaqmc lit invert \
 
 ## Run the calculation
 
-The response uses one process and 601 frequencies spaced by 0.00025 Ha.
+The response uses one process and 1,201 frequencies spaced by 0.00025 Ha.
 The checkpoint supplies the ground wavefunction and its geometry.
 
 ```bash

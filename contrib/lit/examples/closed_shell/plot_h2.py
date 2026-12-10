@@ -19,18 +19,19 @@ def main() -> None:
     with np.load(args.spectrum) as data:
         frequency = data["omega"]
         eta = float(data["eta"])
-        lit = data["signed_lit"][0]
-        norm = data["norm_lit"][0]
-        residual = data["equation_relative_residual"][0]
-        threshold = float(data["ion_energies"][0] - data["ground_energy"])
+        axis = str(data["axes"]).index("z")
+        lit = data["signed_lit"][axis]
+        norm = data["norm_lit"][axis]
+        residual = data["equation_relative_residual"][axis]
+        threshold = 16.45 / 27.21138625  # Literature vertical IP at 1.4 bohr.
         table = np.column_stack(
             (
                 frequency,
                 lit,
-                data["signed_lit_standard_error"][0],
+                data["signed_lit_standard_error"][axis],
                 norm,
                 residual,
-                data["residual_by_group"][0],
+                data["residual_by_group"][axis],
             )
         )
     np.savetxt(
@@ -60,17 +61,18 @@ def main() -> None:
         axis.axvline(threshold, color="#6f8e9e", linewidth=0.9)
         axis.spines[["right", "top"]].set_visible(False)
         axis.grid(axis="y", alpha=0.18)
-    spectrum.semilogy(frequency, lit, color="#124c6c", label="Stationary LIT")
-    spectrum.semilogy(
+    spectrum.plot(frequency, lit, color="#124c6c", label="Stationary LIT")
+    spectrum.plot(
         frequency, norm, color="#99831a", linestyle=":", label="Response norm"
     )
-    spectrum.semilogy(
+    spectrum.plot(
         frequency,
         two_lines,
         color="#ba5829",
         linestyle="--",
         label="Reference B + B' lines only",
     )
+    spectrum.set_yscale("symlog", linthresh=10)
     spectrum.set_ylabel("Axial LIT (atomic units)")
     spectrum.set_title(f"H₂ at 1.4 bohr, Lorentz half-width {eta:g} Ha", loc="left")
     spectrum.legend(frameon=False, fontsize=9)

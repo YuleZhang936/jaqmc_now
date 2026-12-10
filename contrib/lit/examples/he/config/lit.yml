@@ -5,21 +5,7 @@ lit:
   eta: 0.003
   ground:
     checkpoint_path: runs/he_lit/ground
-  channels:
-    basis: aug-cc-pvqz
-    roots: 5
-    active_orbitals: 18
-    lmax: 1
-    radius: 14.0
-    inner_step: 0.6
-    outer_step: 0.16
-  response:
-    features: 112
-    train_power: 16
-    validation_power: 14
-    validation_groups: 4
-    batch_size: 128
   omega:
     minimum: 0.750
-    maximum: 0.900
-    points: 601
+    maximum: 1.050
+    points: 1201

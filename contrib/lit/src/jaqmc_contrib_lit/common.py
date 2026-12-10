@@ -30,7 +30,7 @@ def _lit_omega_grid(config: LITConfig) -> np.ndarray:
         msg = "lit.omega.minimum and lit.omega.maximum must be finite."
         raise ValueError(msg)
     if config.omega.points > 1 and config.omega.maximum <= config.omega.minimum:
-        msg = "lit.omega.maximum must exceed lit.omega.minimum for a serial scan."
+        msg = "lit.omega.maximum must exceed lit.omega.minimum for a uniform grid."
         raise ValueError(msg)
     return np.linspace(
         config.omega.minimum,

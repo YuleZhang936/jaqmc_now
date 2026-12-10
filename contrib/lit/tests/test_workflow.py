@@ -9,7 +9,6 @@ import numpy as np
 import pytest
 from click.testing import CliRunner
 from jaqmc_contrib_lit.inversion_io import aggregate_lit_npz
-from pyscf import lib
 
 from jaqmc.app.cli import cli
 from jaqmc.app.molecule.data import MoleculeData
@@ -48,32 +47,42 @@ def test_public_run_uses_checkpoint_system_and_selected_step(tmp_path: Path) -> 
     (ground / "train_stats.csv").write_text(
         "step,total_energy\n0,-1.15\n7,-1.17\n8,15.0\n"
     )
-    with lib.with_omp_threads(1):
-        call = CliRunner().invoke(
-            cli,
-            [
-                "lit",
-                "run",
-                f"lit.ground.checkpoint_path={checkpoint}",
-                f"workflow.save_path={tmp_path / 'spectrum'}",
-                "workflow.seed=827",
-                "lit.axes=xz",
-                "lit.omega.values=[0.3,0.7]",
-                "lit.eta=0.03",
-                "lit.channels.basis=sto-3g",
-                "lit.channels.inner_step=2",
-                "lit.response.features=2",
-                "lit.response.train_power=9",
-                "lit.response.validation_power=8",
-                "lit.response.validation_groups=2",
-                "lit.response.batch_size=32",
-            ],
-        )
+    call = CliRunner().invoke(
+        cli,
+        [
+            "lit",
+            "run",
+            f"lit.ground.checkpoint_path={checkpoint}",
+            f"workflow.save_path={tmp_path / 'spectrum'}",
+            "workflow.seed=827",
+            "lit.axes=xz",
+            "lit.omega.values=[0.3,0.7]",
+            "lit.eta=0.03",
+            "lit.response.heads=4",
+            "lit.response.determinants=2",
+            "lit.response.chains=64",
+            "lit.response.draws=4",
+            "lit.response.warmup_sweeps=2",
+            "lit.response.between_sweeps=1",
+            "lit.response.presamples=4096",
+            "lit.response.monitor_samples=256",
+            "lit.response.final_samples=512",
+            "lit.response.blind_samples=256",
+            "lit.response.max_steps=1",
+            "lit.response.blind_groups=2",
+            "lit.response.bootstrap=8",
+            "lit.response.batch_size=16",
+        ],
+    )
     assert call.exit_code == 0, (call.output, call.exception)
     path = tmp_path / "spectrum/lit_spectrum.npz"
     data_set = aggregate_lit_npz(path)
     assert data_set.axes == "xz"
     assert data_set.signed_lit.shape == (2, 2)
+    with np.load(path.with_name("lit_monitor_000001.npz")) as monitor:
+        assert monitor["step"] == 1
+        assert monitor["adam_state/count"] == 1
+        assert monitor["eta"] == pytest.approx(8 * 0.03)
     with np.load(path) as archive:
         assert archive["ground_energy"] == pytest.approx(-1.16)
         assert archive["ground_step"] == 7
@@ -82,21 +91,106 @@ def test_public_run_uses_checkpoint_system_and_selected_step(tmp_path: Path) -> 
         )
         assert archive["residual_by_group"].shape == (2, 2, 2)
         assert np.all(archive["equation_relative_residual"] > 0)
-        assert np.all(
-            (archive["exterior_source_squared_fraction"] >= 0)
-            & (archive["exterior_source_squared_fraction"] <= 1)
-        )
+        assert archive["stationary_tensor"].shape == (2, 3, 3)
+        assert archive["trunk_parameter_change"] > 0
+        assert not archive["protocol_passed"]
+        assert archive["coefficients"].shape == (2, 7, 3)
         assert np.all(archive["validation_ground_ess"] <= 256)
 
 
-def test_open_shell_parent_rejected_from_its_training_config(tmp_path: Path) -> None:
-    from jaqmc_contrib_lit.config import GroundStateConfig
-    from jaqmc_contrib_lit.ground import load_ground
+@pytest.mark.parametrize("symbol", ["Be", "H"])
+def test_spin_exchange_and_preserving_capacity_growth(symbol: str) -> None:
+    from jaqmc_contrib_lit.ground import Ground
+    from jaqmc_contrib_lit.network import ResponseNetwork
 
-    (tmp_path / "train_config.yaml").write_text(
-        "system: {module: atom, symbol: Li}\nwf: {}\n"
+    model = MoleculeTrainWorkflow.from_config(
+        [
+            {
+                "system": {"module": "atom", "symbol": symbol},
+                "wf": {
+                    "ndets": 2,
+                    "hidden_dims_single": [8, 8],
+                    "hidden_dims_double": [4, 4],
+                    "use_last_layer": True,
+                },
+            }
+        ]
     )
-    path = tmp_path / "train_ckpt_000007.npz"
-    np.savez(path, step=7)
-    with pytest.raises(ValueError, match="closed-shell"):
-        load_ground(GroundStateConfig(checkpoint_path=str(path)))
+    sys = model.system() if callable(model.system) else model.system
+    rng = np.random.default_rng(6823)
+    with jax.enable_x64():
+        model.wf.nspins = sys.electron_spins
+        x = rng.normal(size=(sum(sys.electron_spins), 3))
+        data = MoleculeData(
+            electrons=jnp.array(x),
+            atoms=jnp.zeros((1, 3)),
+            charges=jnp.array([sys.atoms[0].charge]),
+        )
+        params = model.wf.init_params(data, jax.random.key(5))
+        ground = Ground(sys, model.wf, data, params, -1.0, 0)
+        net = ResponseNetwork(ground, np.geomspace(1, 60, 4))
+        sign, logabs = model.wf.phase_logpsi(params, data)
+        g, hg, dg = net.ground_field(jnp.asarray(x))
+        np.testing.assert_allclose(g, sign * jnp.exp(logabs), rtol=1e-12)
+        # Cartesian finite differences of the product independently check Eq. (5).
+        center = jnp.array([0.1, -0.2, 0.3])
+
+        def source(r: jax.Array) -> jax.Array:
+            return (center - r.sum(0)) * ground.amplitude(r)
+
+        step = 2e-4
+        shifts = np.eye(x.size).reshape(x.size, *x.shape) * step
+        points = jnp.asarray(np.concatenate((x + shifts, x - shifts)))
+        lap = (
+            jax.vmap(source)(points).sum(0) - 2 * x.size * source(jnp.asarray(x))
+        ) / step**2
+        fd_action = net.potential(jnp.asarray(x)) * source(jnp.asarray(x)) - 0.5 * lap
+        np.testing.assert_allclose(
+            (center - x.sum(0)) * hg + dg, fd_action, rtol=2e-5, atol=2e-9
+        )
+        p = net.initialize(4, 2, rng)
+        before = np.asarray(net.values(p, jnp.asarray(x)))
+        assert np.linalg.norm(before) > 1e-8
+        if symbol == "Be":
+            exchanged = x.copy()
+            exchanged[[0, 1]] = x[[1, 0]]
+            np.testing.assert_allclose(
+                net.values(p, jnp.asarray(exchanged)), -before, atol=1e-13
+            )
+        for widen in (False, True):
+            larger = net.grow(p, widen, rng)
+            np.testing.assert_allclose(
+                net.values(larger, jnp.asarray(x))[: len(before)],
+                before,
+                rtol=1e-11,
+                atol=1e-13,
+            )
+
+
+def test_determinant_derivatives_at_singular_many_electron_orbitals() -> None:
+    from jaqmc_contrib_lit.network import determinant
+
+    # The two determinants vary as t(1+t)^2 and t²(1+t) through a common node.
+    base = jnp.stack(
+        (
+            jnp.diag(jnp.array([0.0, 1.0, 1.0, 1.0, 1.0])),
+            jnp.diag(jnp.array([0.0, 0.0, 1.0, 1.0, 1.0])),
+        )
+    )
+    direction = jnp.diag(jnp.array([1.0, 1.0, 1.0, 0.0, 0.0]))
+
+    def value(t: jax.Array) -> jax.Array:
+        return determinant(base + t * direction)
+
+    one = jnp.array(1.0)
+    zero = jnp.array(0.0)
+
+    def first(t: jax.Array) -> jax.Array:
+        return jax.jvp(value, (t,), (one,))[1]
+
+    def second(t: jax.Array) -> jax.Array:
+        return jax.jvp(first, (t,), (one,))[1]
+
+    np.testing.assert_allclose(first(zero), [1.0, 0.0])
+    np.testing.assert_allclose(second(zero), [4.0, 2.0])
+    np.testing.assert_allclose(jax.grad(lambda t: second(t).sum())(zero), 12.0)

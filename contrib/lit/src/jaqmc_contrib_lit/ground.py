@@ -3,7 +3,7 @@
 
 """Restore the physical system and the signed neural amplitude together."""
 
-from collections.abc import Callable
+from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
@@ -12,19 +12,38 @@ from upath import UPath
 
 from jaqmc.app.molecule.config import MoleculeConfig
 from jaqmc.app.molecule.data import MoleculeData
+from jaqmc.app.molecule.wavefunction.ferminet import FermiNetWavefunction
 from jaqmc.app.molecule.workflow import MoleculeTrainWorkflow
 from jaqmc.utils.checkpoint import tree_from_npz
 from jaqmc.utils.cli import load_yaml
 from jaqmc_contrib_lit.config import GroundStateConfig
 
 
-def load_ground(
-    config: GroundStateConfig,
-) -> tuple[MoleculeConfig, Callable, float, int]:
+@dataclass
+class Ground:
+    """Trained FermiNet and frozen physical reference."""
+
+    system: MoleculeConfig
+    model: FermiNetWavefunction
+    data: MoleculeData
+    params: dict
+    energy: float
+    step: int
+
+    def amplitude(self, x: jax.Array) -> jax.Array:
+        from jaqmc_contrib_lit.network import determinant
+
+        orbitals = self.model.orbitals(
+            self.params, self.data.merge({"electrons": x}), precision="standard"
+        )
+        return determinant(orbitals).sum()
+
+
+def load_ground(config: GroundStateConfig) -> Ground:
     """Load a trained real NQS and its geometry from one training run.
 
     Returns:
-        Geometry, signed weighted amplitude function, energy and checkpoint step.
+        Frozen real FermiNet, geometry, energy and checkpoint step.
 
     Raises:
         FileNotFoundError: The ground directory has no training checkpoint.
@@ -45,14 +64,21 @@ def load_ground(
     system = training.system() if callable(training.system) else training.system
     up, down = system.electron_spins
     if (
-        up != down
-        or up < 1
+        min(up, down) < 0
+        or up + down < 1
         or any(a.pp or a.charge != a.atomic_number for a in system.atoms)
     ):
         raise ValueError(
-            "LIT requires an all-electron closed-shell parent and physical charges"
+            "LIT requires an all-electron molecular parent and physical charges"
         )
     wf = training.wf
+    if not isinstance(wf, FermiNetWavefunction) or wf.envelope not in (
+        "isotropic",
+        "abs_isotropic",
+    ):
+        raise ValueError(
+            "Response initialization requires a real FermiNet with isotropic envelopes"
+        )
     wf.nspins = (up, down)
     data = MoleculeData(
         electrons=jnp.asarray(np.random.default_rng(10).normal(size=(up + down, 3))),
@@ -74,12 +100,11 @@ def load_ground(
             )
         energy = float(history[-1000:].mean())
 
-    def amplitude(points: jax.Array, log_weight: jax.Array) -> jax.Array:
-        sign, logabs = wf.phase_logpsi(params, data.merge({"electrons": points}))
-        if jnp.iscomplexobj(sign):
-            raise ValueError(
-                "Complex ground states require a complex-source LIT functional"
-            )
-        return sign * jnp.exp(logabs + log_weight)
-
-    return system, amplitude, energy, step
+    return Ground(
+        system,
+        wf,
+        data,
+        jax.tree.map(lambda v: jnp.asarray(v, dtype=jnp.float64), params),
+        energy,
+        step,
+    )

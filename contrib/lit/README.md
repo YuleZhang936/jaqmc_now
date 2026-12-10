@@ -1,21 +1,20 @@
-# JaQMC molecular NQS-LIT
+# Frequency-shared molecular NQS–LIT
 
-The contributed `jaqmc lit run` command computes the electric-dipole Lorentz
-integral transform from a trained molecular NQS ground state. It uses a shared
-antisymmetric response space for all requested complex frequencies. Nuclear
-charges, coordinates, spin populations and the wavefunction architecture come
-from the ground run. The physical scope is real closed-shell parents, fixed
-nuclei, an all-electron Coulomb Hamiltonian and a single outgoing electron.
+`jaqmc lit run` trains a single bank of many-electron FermiNet functions on a
+complete frequency grid. Three physical dipole sources are retained in the
+bank. A small Galerkin solve supplies complex coefficients at every frequency.
+Both the network and its orbital envelopes learn from the full Coulomb
+equation evaluated on independent coefficient and loss samples.
 
 ```bash
 uv sync --package jaqmc-contrib-lit
 source .venv/bin/activate
-jaqmc lit run lit.ground.checkpoint_path=runs/h2/ground \
-  'lit.omega.values=[0.46,0.47,0.70]' workflow.save_path=runs/h2/lit
+jaqmc lit run --yml contrib/lit/examples/he/config/lit.yml \
+  lit.ground.checkpoint_path=runs/he_lit/ground workflow.save_path=runs/he_lit/response
 ```
 
-The archive includes independent full-space residuals for assessing each
-point. CPU line fitting is available through `jaqmc lit invert`. The numerical
-method and its limits are described in [the package guide](docs/index.md).
-Inputs and measurements for He, Li⁺, H₂ and Be are in
-[the closed-shell validation example](examples/closed_shell/README.md).
+The spectrum archive records the stationary tensor, response norm, full
+residual and five blind-group diagnostics. A run that exhausts its training
+budget also writes a diagnostic spectrum at the requested half-width.
+Check `protocol_passed` before interpreting spectral lines.
+[Theory and protocol](docs/index.md) · [Molecular measurements and reproduction](examples/closed_shell/README.md)

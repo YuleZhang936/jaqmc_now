@@ -38,5 +38,5 @@ def test_he_example_configs_resolve_through_public_cli(caplog):
     assert spectrum.exit_code == 0, spectrum.output
     assert inversion.exit_code == 0, inversion.output
     assert "minimum: 0.75" in caplog.text
-    assert "inner_step:" in caplog.text
+    assert "determinants:" in caplog.text
     assert "pole_count: 1" in caplog.text

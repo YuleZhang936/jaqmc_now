@@ -1,0 +1,17 @@
+lit:
+  response:
+    heads: 8
+    determinants: 4
+    batch_size: 32
+    chains: 64
+    draws: 4
+    warmup_sweeps: 20
+    between_sweeps: 2
+    presamples: 16384
+    monitor_samples: 2048
+    final_samples: 8192
+    blind_samples: 4096
+    blind_groups: 5
+    bootstrap: 48
+    segment_steps: 25
+    max_steps: 100
