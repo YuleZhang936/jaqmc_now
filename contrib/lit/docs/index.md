@@ -10,122 +10,113 @@ jaqmc lit run --yml contrib/lit/examples/he/config/lit.yml \
   lit.ground.checkpoint_path=runs/ground workflow.save_path=runs/lit
 ```
 
-The implementation follows the December 10, 2026 manuscript
-*频率共享的实空间神经量子态响应理论与完整训练方案*. The molecular Hamiltonian
-uses fixed nuclei, physical nuclear charges and all-electron Cartesian
-coordinates. Ground checkpoints must contain a real FermiNet with isotropic
-orbital envelopes. A directory selects the last checkpoint, a file selects
-its saved step. The energy offset defaults to the mean of the last 1,000
-available energy observations through that step. An explicit
-`lit.ground.energy` overrides it.
+The default `lit.method=orbital_tangent` implements the December 10, 2026
+manuscript *从 FermiNet 最后一层到频率共享的多电子响应空间*. The input is a real,
+all-electron FermiNet with isotropic orbital envelopes. A checkpoint directory
+selects the latest saved step. Its energy offset defaults to the mean of the
+last 1,000 available training-energy observations through that step.
+An explicit `lit.ground.energy` overrides it.
 
-## Neural space and driven equation
+## Frozen response functions and per-frequency amplitudes
 
-For an electronic Cartesian dipole $D_a$, the frozen source is
-$\Phi_a=(D_a-\langle D_a\rangle)\Psi_0$. The constant nuclear dipole
-cancels on centering. The source action includes both
-$(D_a-\langle D_a\rangle)(H-E_0)\Psi_0$ and
-$\sum_i\partial_{i,a}\Psi_0$, including the defect of an approximate ground
-state. Source centering is estimated once from independent guide samples.
+For $A=H-E_0$ and $z=\omega+i\eta$, the driven equation is
+$(A-z)X_a=\Phi_a$, with centered electronic dipole
+$\Phi_a=(D_a-\langle D_a\rangle)\Psi_0$. The centering constant is frozen
+after independent guide sampling. The Cartesian Hamiltonian differentiates
+the full product, retaining the action on the approximate ground state.
 
-The real basis $B$ consists of the three sources and $K$ frequency-independent
-neural functions. The response starts with copies of the ground two-stream
-FermiNet weights, separate trainable single-electron weights for the two
-spins, and independently initialized orbital heads. Each head sums products
-of spin-up and spin-down determinants with trainable weights, orbital
-projections and positive exponential decay rates. Presampling provides a
-fixed multiplicative normalization for each head. The default has 32 heads
-and 16 determinants per head. One orbital in each determinant starts at one
-of four lengths between 1 bohr and $\max(1,\sqrt{2\omega_{\max}}/\eta)$.
-The trial space and its Laplacian cover all electron coordinates, including
-ionization tails.
+The workflow first uses the three dipole sources and the signed original
+determinants. It then adds all derivatives of the signed ground wavefunction
+with respect to its native final orbital projection weights. A derivative
+contracts the corresponding hidden features, envelope and full-matrix
+cofactor, including all electrons. The ground state is the sum of the
+determinants. These determinants are already in the orbital tangent span
+and their independent directions are protected during rank selection.
+Both spaces share the same three physical sources and evaluation samples.
 
-For $A=H-E_0$ and $z=\omega+i\eta$, the response is $X=BC$. A coefficient
-pool estimates the overlap $S$, the symmetrized projection $h$ of $A$, and
-$b=\langle B|\Phi\rangle$. The three physical sources are orthogonalized
-first. The neural complement is rank-revealed in double precision. A chain-block standard error checks
-that every retained squared norm is resolved above zero on the coefficient pool.
-One Ritz decomposition evaluates $(h-zS)C=b$ across the grid. Network
-gradients use the implicit derivative of this linear equation, including
-the change in $C$, even at degenerate Ritz energies.
+A single generalized eigendecomposition of the measured overlap and
+symmetrized Hamiltonian yields Ritz energies and dipoles. At each frequency
+the Ritz coefficients are $C_{na}(z)=d_{na}/(\epsilon_n-z)$.
+Every frequency and polarization has its own coefficients. Bound lines and
+the continuum use the same basis, equation and width. Nuclear data, neural
+parameters and offsets come from the parent checkpoint.
 
-A separate loss pool estimates the strong residual $r=(A-z)BC-\Phi$.
-The thin QR factor of the weighted $[AB,B]$ yields $r^\dagger r$ without
-subtracting nearly equal Gram matrices. Using the first three columns of
-$B$ for $\Phi$ avoids duplicating them. The objective averages the mean
-and the maximum grid error. The polarization reduction uses the worst
-linear combination of all three sources, including complex polarization.
-The `lit.axes` setting selects the legacy diagonal output views and leaves
-the three-source training objective intact.
+## Training and stability
 
-## Sampling, training and stopping
+Zero-step runs use 65,536 independent guide draws for normalization.
+The generating mixture assigns 20% each to the ground, the dipole sources
+and the full-support guide, and 40% to normalized orbital functions.
+The matrix fits use two independently initialized sets of 1,024 chains,
+retaining 65,536 and 131,072 configurations. Each warms up for 200 sweeps
+and retains samples every 10 sweeps. Matrix accumulation uses 512
+configurations per chunk in double precision. All integrals use the actual
+generating density and the measured ground norm.
 
-The generating density combines squared sources, squared neural heads and
-a normalized full-support guide with nominal weights 0.4, 0.4 and 0.2.
-The guide includes nuclear cusps, close electron pairs and algebraically
-decaying proposals for distant electrons. All integrations use the actual
-generating density and the same measured ground norm. Single-electron
-Gaussian proposals are mixed with whole-guide independence proposals.
-Fresh seeds separate coefficient, loss, monitoring and final blind pools.
+Columns are scaled by their measured norms. The nominal tangent-complement
+rank cutoff is $10^{-8}$, with controls at $10^{-6}$ and $10^{-10}$.
+The brightest three interior maxima of the trace norm spectrum are refined
+within adjacent grid points and matched between fits. The cluster strength
+is the summed dipole outer product of roots within one half-width of each
+maximum. Stability requires matching bright maxima, position changes below
+half a grid spacing, and relative cluster strength changes below 2%.
 
-By default each Adam step uses 4,096 coefficient and 4,096 loss
-configurations from two independent sets of 1,024 chains. A sweep makes
-one proposal per electron. New chains warm up for 200 sweeps, then retain
-a draw every 10 sweeps. The initial learning rate is $10^{-4}$.
-The full grid is used after every network update.
+A third set of 65,536 configurations measures the Ritz defects, ground
+overlaps, direct and integration-by-parts energies, and the full equation
+residual $r=(A-z)X-\Phi$. For nine evenly spaced frequencies, the three
+brightest peaks and three worst residuals, complex least squares fits
+minimum-residual coefficients with Householder QR on half the development
+chains. The other half measures their residual and stationary spectrum.
+Every point on the reported spectrum uses Galerkin coefficients.
 
-The width schedule is $8\eta,4\eta,2\eta,\eta$. The first three stages
-advance when the worst relative residual over frequencies and polarizations
-is at most 0.1 on the independent monitor. At the final width the loss
-also scales absolute residuals by the previous monitor's minimum model
-spectrum. An independent 65,536-configuration monitor runs every 500 steps.
-Each monitor writes `lit_monitor_<step>.npz` with that segment's parameters,
-Adam moments, density norms, coefficients and monitor uncertainty.
-The trainer rolls back statistically significant degradation and halves
-the learning rate. A statistically resolved plateau after at least 2,000
-updates triggers a doubled-sample cross-check before growing the bank.
-Persistent plateaus can double the stream widths and determinants. New
-capacity preserves the old functions on insertion. A rank failure inside
-a segment triggers a restart from its beginning with larger pools.
-`lit.response.max_pool_doublings` bounds memory use.
+A stable fit with an excessive residual can trigger optimization. Up to
+eight low Ritz combinations of the ground-orthogonal orbital tangents seed
+the first trainable bank, with unresolved clusters kept together within the
+32-state budget. Ground projection only enters the variational pretraining
+trace. The trainable bank shares a copied backbone and gives each state its
+own full-determinant orbital and envelope copies. Separate coefficient
+and gradient batches contain 4,096 configurations. Each round uses at most
+2,000 Adam updates at $10^{-4}$ and monitors the trace and defects every
+250 steps. Further batches can jointly relax up to 32 states. The physical
+ground and original tangents stay frozen.
 
-`lit.response.max_steps` bounds update count. Exhausting it yields a
-diagnostic result at the requested final width, with the stage reached
-recorded in the archive. A shorter run can set this budget explicitly.
+For remaining defects, the worst frequency and polarization define a
+fixed minimum-residual response. Two real functions learn a correction
+using trainable decays and sine/cosine radial features. Each attempt has
+a 1,000-update budget. Both functions enter the common basis on acceptance.
+Candidates must preserve fit stability and improve the held-out response.
+The implementation measures paired delete-block improvement of the residual
+on fresh paired configurations at the selected frequency, switching to the spectral score once the 1%
+residual target passes. The previous space is retained on rejection.
+Two successive unsuccessful source-driven attempts or eight attempts end
+this stage.
 
-## Independent accuracy checks
+## Outputs and accuracy checks
 
-After parameters are frozen, a fresh coefficient pool of 262,144
-configurations supplies final coefficients. Five fresh groups of 131,072
-configurations each evaluate those same coefficients. At each frequency the
-archive includes the independent norm $X^\dagger X$ and stationary spectrum
-$L_{\rm stat}=\mathrm{Im}(\Phi^T X+X^T\Phi-X^T(A-z)X)/\eta$, with
-bilinear transpose in the functional. A negative stationary eigenvalue
-fails the spectral check. The stored signed estimates preserve its sign.
+`orbital_fit.npz` and `orbital_refit.npz` store the pole locations, dipoles,
+rank controls and nominal Ritz vectors. The four `*_development.npz`
+archives store both spaces and both fits on identical development
+configurations. `lit_spectrum.npz` contains the selected spectrum,
+`matrix_stability_passed`, `development_criteria_passed`, `validation_pool`
+and `protocol_passed`. A failed stability check ends the run with a
+development spectrum. The prior random-head implementation used for
+historical comparisons is selected with `lit.method=neural_galerkin`.
 
-Let $G=\Phi^T\Phi$, $T=r^\dagger r$,
-$u=\lambda_{\max}(G^{-1/2}TG^{-1/2})$ and
-$\Delta L=\lambda_{\max}(T)/\eta^2$. Each grid point must satisfy
-$u\le 10^{-4}$ and
-$\Delta L\le (0.02/1.02)\lambda_{\min}(L_{\rm stat})$ with positive
-minimum eigenvalue. The group acceptance statistic is the 95th percentile
-of the bootstrapped maximum of both normalized errors over the entire
-grid. Resampling units are blocks of independent chains that retain all
-draws within their chains. The archive additionally records block error
-estimates, extreme residual contributions, a lag-one diagnostic and the
-ground-state mean-square energy defect. The bounds are conditional on
-the actual ground state, source and energy supplied.
+The reported tensors include $L_{\rm norm}=X^\dagger X$ and
+$L_{\rm stat}=\mathrm{Im}(\Phi^T X-X^T r)/\eta$, symmetrized with a
+bilinear transpose. Negative stationary estimates are retained.
+For $G=\Phi^T\Phi$ and $T=r^\dagger r$, acceptance requires
+$\sqrt{\lambda_{\max}(G^{-1/2}TG^{-1/2})}\le0.01$ and
+$\lambda_{\max}(T)/\eta^2\le(0.02/1.02)\lambda_{\min}(L_{\rm stat})$
+with a positive stationary spectrum at every frequency. These tests are
+conditional on the actual frozen ground state and energy.
 
-`stationary_tensor`, `norm_tensor` and `residual_tensor` have shape
-`(frequencies, 3, 3)` in Cartesian order. `worst_relative_residual` is
-$\sqrt{u}$. `blind_score_upper` gives the simultaneous upper score for
-each group, and `point_score_upper` retains the frequency detail.
-`training_history` records update, width multiplier, head count, retained
-rank, training loss, normalized monitor error, its standard error, learning
-rate and coefficient pool size. The archive also stores the trained heads,
-trunk, Ritz energies, coefficients and timings. The contraction timer covers
-the tensor and bootstrap evaluations within monitoring and blind evaluation. The older diagonal archive
-keys remain readable by `lit invert`.
+After development passes, the workflow refits on 262,144 fresh configurations.
+Five fresh groups of 131,072 evaluate those frozen coefficients. Each group
+uses 2,000 chain-block bootstrap replicates to bound the worst normalized
+error over the full grid. All five simultaneous upper scores must be at
+most one. Shorter diagnostic budgets are recorded separately from a
+formal pass. The three Cartesian tensors have shape `(frequencies, 3, 3)`.
+The `lit.axes` setting selects the diagonal data exposed to inversion.
 
 ## Fit saved LIT data
 

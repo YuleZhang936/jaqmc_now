@@ -182,6 +182,16 @@ def make_kernel(net: ResponseNetwork, guide: Guide) -> tuple[Callable, Callable]
         guide_log = guide._logpdf(x, jnp, jax.scipy.special.logsumexp)
         return jnp.logaddexp(physical, jnp.log(0.2) + guide_log), guide_log
 
+    return metropolis_kernel(target)
+
+
+def metropolis_kernel(target: Callable) -> tuple[Callable, Callable]:
+    """Compile Metropolis updates for a joint target and guide log density.
+
+    Returns:
+        Vectorized density and Markov sweep kernels.
+    """
+
     @jax.jit
     def advance(
         p: dict,

@@ -4,6 +4,7 @@
 """Settings for the shared molecular response space (atomic units)."""
 
 from dataclasses import field
+from typing import Literal
 
 from pydantic import Field
 
@@ -45,6 +46,12 @@ class ResponseConfig:
     """Frequency-shared neural space and molecular training protocol.
 
     Args:
+        fit_samples: Independent first orbital matrix-fit sample count.
+        orbital_bootstrap: Chain-block resamples for final orbital validation.
+        low_state_steps: Adam budget per multistate trace fit.
+        correction_steps: Adam budget for each source-driven pair.
+        orbital_monitor_steps: Updates between independent enrichment checks.
+        refit_samples: Independent second orbital matrix-fit sample count.
         heads: Initial number of trainable shared functions.
         determinants: Initial spin-block determinant products per head.
         batch_size: Configuration chunk size for neural derivatives.
@@ -65,9 +72,15 @@ class ResponseConfig:
         rank_tolerance: Relative numerical eigenvalue threshold of the neural overlap.
     """
 
+    low_state_steps: int = Field(default=2000, ge=1)
+    correction_steps: int = Field(default=1000, ge=1)
+    orbital_monitor_steps: int = Field(default=250, ge=1)
+    orbital_bootstrap: int = Field(default=2000, ge=2)
+    fit_samples: int = Field(default=65536, ge=16)
+    refit_samples: int = Field(default=131072, ge=16)
     heads: int = Field(default=32, ge=1)
     determinants: int = Field(default=16, ge=1)
-    batch_size: int = Field(default=32, ge=1)
+    batch_size: int = Field(default=512, ge=1)
     chains: int = Field(default=1024, ge=2)
     draws: int = Field(default=4, ge=1)
     warmup_sweeps: int = Field(default=200, ge=1)
@@ -90,6 +103,7 @@ class LITConfig:
     """Full-space dipole response in atomic units.
 
     Args:
+        method: Current frozen orbital tangent protocol or archived neural benchmark.
         axes: Cartesian diagonal views to include in the spectrum archive.
         eta: Target Lorentz half-width in Hartree.
         omega: Frequency grid shared by training and evaluation.
@@ -97,6 +111,7 @@ class LITConfig:
         response: Neural representation, sampling and training controls.
     """
 
+    method: Literal["orbital_tangent", "neural_galerkin"] = "orbital_tangent"
     axes: str = "xyz"
     eta: float = Field(default=0.003, gt=0, allow_inf_nan=False)
     omega: FrequencyGridConfig = field(default_factory=FrequencyGridConfig)

@@ -1,4 +1,6 @@
-# Molecular accuracy at the requested Lorentz width
+# Archived random-head molecular response at the requested Lorentz width
+
+The orbital-response results for the current default have a separate report. [Frozen-orbital experiments](orbital_response.md)
 
 He, H₂, Li⁺ and Be were run through the same full-space neural response code on one NVIDIA A100 per run. The excitation grid spacing was 0.00025 Ha and the target half-width was 0.003 Ha throughout. Here $L_z$ is the unnormalized Lorentz transform for the $z$ dipole, without the $\eta/\pi$ factor. All external data were used after the calculations.
 
@@ -76,7 +78,7 @@ The full-size He trial ends after one 500-update segment and runs the
 final-width coefficient calculation and five blind evaluations.
 
 ~~~bash
-jaqmc lit run --yml "$ex/response.yml" --yml "$ex/he.yml" \
+jaqmc lit run lit.method=neural_galerkin --yml "$ex/response.yml" --yml "$ex/he.yml" \
   lit.response.batch_size=64 lit.response.max_steps=500 \
   workflow.save_path="$out/he/segment"
 ~~~
@@ -90,13 +92,13 @@ an additional `lit.ground.checkpoint_path=/path/to/ground` selects it.
 
 ~~~bash
 for system in he h2 li be; do
-  jaqmc lit run --yml "$ex/response.yml" --yml "$ex/$system.yml" \
+  jaqmc lit run lit.method=neural_galerkin --yml "$ex/response.yml" --yml "$ex/$system.yml" \
     --yml "$ex/pilot.yml" workflow.save_path="$out/$system/pilot"
 done
 ~~~
 
 The standard multi-stage run uses the response and system YAML files with
-the default 500-step monitoring interval and 10,000-update budget.
+`lit.method=neural_galerkin`, the default 500-step monitoring interval and 10,000-update budget.
 The archive contains all Cartesian tensors, response parameters, Ritz
 energies and per-group validation statistics. The compact results table
 includes every measured grid frequency. Negative stationary estimates and

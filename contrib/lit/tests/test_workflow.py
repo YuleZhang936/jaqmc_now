@@ -16,7 +16,10 @@ from jaqmc.app.molecule.workflow import MoleculeTrainWorkflow
 from jaqmc.utils.checkpoint import tree_to_npz
 
 
-def test_public_run_uses_checkpoint_system_and_selected_step(tmp_path: Path) -> None:
+@pytest.mark.parametrize("method", ["orbital_tangent", "neural_galerkin"])
+def test_public_run_uses_checkpoint_system_and_selected_step(
+    tmp_path: Path, method: str
+) -> None:
     ground = tmp_path / "ground"
     ground.mkdir()
     model = MoleculeTrainWorkflow.from_config(
@@ -55,6 +58,9 @@ def test_public_run_uses_checkpoint_system_and_selected_step(tmp_path: Path) -> 
             f"lit.ground.checkpoint_path={checkpoint}",
             f"workflow.save_path={tmp_path / 'spectrum'}",
             "workflow.seed=827",
+            *(["lit.method=neural_galerkin"] if method == "neural_galerkin" else []),
+            "lit.response.fit_samples=256",
+            "lit.response.refit_samples=512",
             "lit.axes=xz",
             "lit.omega.values=[0.3,0.7]",
             "lit.eta=0.03",
@@ -79,6 +85,21 @@ def test_public_run_uses_checkpoint_system_and_selected_step(tmp_path: Path) -> 
     data_set = aggregate_lit_npz(path)
     assert data_set.axes == "xz"
     assert data_set.signed_lit.shape == (2, 2)
+    if method == "orbital_tangent":
+        with np.load(path) as archive:
+            assert archive["adam_updates"] == 0
+            assert not archive["matrix_stability_passed"]
+            assert archive["ground_step"] == 7
+            assert archive["validation_pool"] == "development"
+            assert np.all(archive["worst_relative_residual"] >= 0)
+        with np.load(path.with_name("orbital_fit.npz")) as fit:
+            assert fit["tangent_sum_rule_relative_error"] < 1e-8
+        with np.load(path.with_name("refit_tangent_development.npz")) as check:
+            assert np.all(
+                check["minres_train_rho"] <= check["galerkin_train_rho"] + 1e-9
+            )
+            assert max(check["pythagoras_relative_error"]) < 1e-8
+        return
     with np.load(path.with_name("lit_monitor_000001.npz")) as monitor:
         assert monitor["step"] == 1
         assert monitor["adam_state/count"] == 1

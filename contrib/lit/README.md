@@ -1,20 +1,18 @@
-# Frequency-shared molecular NQS–LIT
+# Orbital response for molecular NQS–LIT
 
-`jaqmc lit run` trains a single bank of many-electron FermiNet functions on a
-complete frequency grid. Three physical dipole sources are retained in the
-bank. A small Galerkin solve supplies complex coefficients at every frequency.
-Both the network and its orbital envelopes learn from the full Coulomb
-equation evaluated on independent coefficient and loss samples.
+`jaqmc lit run` takes a trained real FermiNet and builds a response space
+from its signed full-determinant orbital derivatives and the three dipole
+sources. Each frequency and polarization has its own complex coefficients.
+The first experiment requires zero neural optimization steps.
 
-```bash
+~~~bash
 uv sync --package jaqmc-contrib-lit
 source .venv/bin/activate
 jaqmc lit run --yml contrib/lit/examples/he/config/lit.yml \
   lit.ground.checkpoint_path=runs/he_lit/ground workflow.save_path=runs/he_lit/response
-```
+~~~
 
-The spectrum archive records the stationary tensor, response norm, full
-residual and five blind-group diagnostics. A run that exhausts its training
-budget also writes a diagnostic spectrum at the requested half-width.
-Check `protocol_passed` before interpreting spectral lines.
-[Theory and protocol](docs/index.md) · [Molecular measurements and reproduction](examples/closed_shell/README.md)
+The output records independent fits, the stationary and norm spectra, and
+the measured strong-equation residual. `validation_pool` identifies the
+evaluation stage and `protocol_passed` records final acceptance.
+[Theory and protocol](docs/index.md) · [Four-system measurements](examples/closed_shell/orbital_response.md)

@@ -19,7 +19,7 @@ from jaqmc.workflow.base import Workflow
 from jaqmc_contrib_lit import citations
 from jaqmc_contrib_lit.common import _axis_indices, _lit_omega_grid
 from jaqmc_contrib_lit.config import LITConfig
-from jaqmc_contrib_lit.ground import load_ground
+from jaqmc_contrib_lit.ground import Ground, load_ground
 from jaqmc_contrib_lit.training import Trainer
 
 logger = logging.getLogger(__name__)
@@ -37,7 +37,7 @@ def _write_archive(path: UPath, data: dict) -> None:
 
 @configurable_dataclass
 class LITWorkflow(Workflow):
-    """Train real determinant heads jointly on all complex frequencies."""
+    """Measure molecular response on a frozen frequency-shared space."""
 
     workflow_name = "lit"
     lit_config: LITConfig = Field(default_factory=LITConfig, alias="lit")
@@ -55,14 +55,15 @@ class LITWorkflow(Workflow):
                 "Set lit.ground.checkpoint_path to the frozen molecular FermiNet"
             )
         opt = cfg.response
-        if any(
-            n % opt.chains
-            for n in (opt.monitor_samples, opt.final_samples, opt.blind_samples)
+        counts = [opt.monitor_samples, opt.final_samples, opt.blind_samples]
+        if cfg.method == "orbital_tangent":
+            counts.extend((opt.fit_samples, opt.refit_samples))
+        if any(n % opt.chains for n in counts):
+            raise ValueError("Pool sample counts must be multiples of the chain count")
+        if (
+            cfg.method == "neural_galerkin"
+            and min(opt.chains * opt.draws, opt.final_samples) < 3 + opt.heads
         ):
-            raise ValueError(
-                "Monitor, final and blind sample counts must be multiples of chains"
-            )
-        if min(opt.chains * opt.draws, opt.final_samples) < 3 + opt.heads:
             raise ValueError(
                 "Coefficient samples must resolve all heads and three dipole sources"
             )
@@ -89,12 +90,15 @@ class LITWorkflow(Workflow):
         start = perf_counter()
         with jax.enable_x64():
             ground = load_ground(cfg.ground)
-            trainer = Trainer(ground, self.omega, cfg.eta, cfg.response, seed)
-            preparation = perf_counter() - start
-            stage, change = trainer.train(self._save_monitor)
-            payload = trainer.finish(stage, self.axes)
+            if cfg.method == "orbital_tangent":
+                from jaqmc_contrib_lit.orbital_run import run_orbital
+
+                payload = run_orbital(
+                    ground, cfg, self.omega, self.axes, seed, self.save_path
+                )
+            else:
+                payload = self._run_neural(ground, seed, start)
         payload.update(
-            method="frequency_shared_neural_galerkin",
             axes=cfg.axes.lower(),
             omega=self.omega,
             eta=cfg.eta,
@@ -102,17 +106,26 @@ class LITWorkflow(Workflow):
             ground_energy=ground.energy,
             ground_step=ground.step,
             electrons=ground.system.electron_spins,
-            preparation_seconds=preparation,
             total_seconds=perf_counter() - start,
-            trunk_parameter_change=change,
-            **tree_to_npz({"response_parameters": trainer.p}),
         )
-        path = self.save_path / "lit_spectrum.npz"
-        _write_archive(path, payload)
+        _write_archive(self.save_path / "lit_spectrum.npz", payload)
         logger.info(
-            "Saved %d frequencies. Worst blind relative residual %.4g, "
-            "all-polarization acceptance %s",
+            "Saved %d frequencies. Worst residual %.4g, acceptance %s",
             len(self.omega),
             payload["worst_relative_residual"].max(),
             payload["protocol_passed"],
+        )
+
+    def _run_neural(self, ground: Ground, seed: int, start: float) -> dict:
+        cfg = self.lit_config
+        trainer = Trainer(ground, self.omega, cfg.eta, cfg.response, seed)
+        preparation = perf_counter() - start
+        stage, change = trainer.train(self._save_monitor)
+        payload = trainer.finish(stage, self.axes)
+        return dict(
+            **payload,
+            method="frequency_shared_neural_galerkin",
+            preparation_seconds=preparation,
+            trunk_parameter_change=change,
+            **tree_to_npz({"response_parameters": trainer.p}),
         )

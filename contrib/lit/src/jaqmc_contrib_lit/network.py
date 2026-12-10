@@ -51,16 +51,52 @@ def determinant(matrix: jax.Array) -> jax.Array:
     return _large_determinant(matrix)
 
 
-class ResponseNetwork:
-    """One trainable two-stream trunk and independent spin-block determinant heads."""
+class MolecularHamiltonian:
+    """Fixed-nuclei Coulomb Hamiltonian shifted by the checkpoint energy."""
 
-    def __init__(self, ground: Ground, lengths: np.ndarray) -> None:
+    def __init__(self, ground: Ground) -> None:
         self.ground = ground
-        self.lengths = lengths
         self.spins = ground.system.electron_spins
         self.ne = sum(self.spins)
         self.atoms = ground.data.atoms
         self.charges = ground.data.charges
+
+    def potential(self, x: jax.Array) -> jax.Array:
+        nuclei = self.atoms
+        a, b = np.tril_indices(len(nuclei), -1)
+        i, j = np.tril_indices(self.ne, -1)
+        return (
+            (
+                self.charges[a]
+                * self.charges[b]
+                / jnp.linalg.norm(nuclei[a] - nuclei[b], axis=-1)
+            ).sum()
+            - (self.charges / jnp.linalg.norm(x[:, None, :] - nuclei, axis=-1)).sum()
+            + (1 / jnp.linalg.norm(x[i] - x[j], axis=-1)).sum()
+            - self.ground.energy
+        )
+
+    def action(
+        self, fun: Callable[[jax.Array], jax.Array], x: jax.Array
+    ) -> tuple[jax.Array, jax.Array]:
+        directions = jnp.eye(x.size).reshape(x.size, *x.shape)
+
+        def second(d: jax.Array) -> jax.Array:
+            return jax.jvp(lambda y: jax.jvp(fun, (y,), (d,))[1], (x,), (d,))[1]
+
+        value = fun(x)
+        lap = jax.lax.fori_loop(
+            0, x.size, lambda i, t: t + second(directions[i]), jnp.zeros_like(value)
+        )
+        return value, self.potential(x) * value - 0.5 * lap
+
+
+class ResponseNetwork(MolecularHamiltonian):
+    """One trainable two-stream trunk and independent spin-block determinant heads."""
+
+    def __init__(self, ground: Ground, lengths: np.ndarray) -> None:
+        super().__init__(ground)
+        self.lengths = lengths
         self.features = MoleculeFeatures()
         self.sampling_kernels: tuple[Callable, Callable]
         self.spin_index = jnp.repeat(jnp.arange(2), np.asarray(self.spins))
@@ -311,35 +347,6 @@ class ResponseNetwork:
             terms = terms * determinant((env * orbit).transpose(1, 2, 0, 3))
             start += n
         return terms.sum(-1) * jax.lax.stop_gradient(p["heads"]["gain"])
-
-    def potential(self, x: jax.Array) -> jax.Array:
-        nuclei = self.atoms
-        a, b = np.tril_indices(len(nuclei), -1)
-        i, j = np.tril_indices(self.ne, -1)
-        return (
-            (
-                self.charges[a]
-                * self.charges[b]
-                / jnp.linalg.norm(nuclei[a] - nuclei[b], axis=-1)
-            ).sum()
-            - (self.charges / jnp.linalg.norm(x[:, None, :] - nuclei, axis=-1)).sum()
-            + (1 / jnp.linalg.norm(x[i] - x[j], axis=-1)).sum()
-            - self.ground.energy
-        )
-
-    def action(
-        self, fun: Callable[[jax.Array], jax.Array], x: jax.Array
-    ) -> tuple[jax.Array, jax.Array]:
-        directions = jnp.eye(x.size).reshape(x.size, *x.shape)
-
-        def second(d: jax.Array) -> jax.Array:
-            return jax.jvp(lambda y: jax.jvp(fun, (y,), (d,))[1], (x,), (d,))[1]
-
-        value = fun(x)
-        lap = jax.lax.fori_loop(
-            0, x.size, lambda i, t: t + second(directions[i]), jnp.zeros_like(value)
-        )
-        return value, self.potential(x) * value - 0.5 * lap
 
     def fields(self, p: dict, x: jax.Array) -> tuple[jax.Array, jax.Array]:
         return self.action(lambda r: self.values(p, r), x)

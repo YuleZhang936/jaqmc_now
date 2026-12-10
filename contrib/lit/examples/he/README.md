@@ -7,7 +7,7 @@ results, tables, reports, or figures are checked in.
 ## Contents
 
 - `config/ground.yml`: He ground-state training configuration.
-- `config/lit.yml`: full-space Galerkin training with z-axis spectrum output.
+- `config/lit.yml`: frozen-orbital response with per-frequency Galerkin coefficients and z-axis spectrum output.
 - `config/invert.yml`: one-pole, constant-background inversion configuration.
 - `scripts/run_calculation.sh`: ground-state and LIT GPU calculation.
 - `scripts/reproduce_postprocessing.sh`: inversion, tables, report, and figures.
