@@ -39,8 +39,9 @@ Direct relative residuals ranged from 0.578 to 0.807 across the 12,010
 measurements. Both fits passed the joint 1% residual and 2% response-norm
 test at 0 of 1,201 frequencies. At the first line, the independent mean
 lower and upper functionals were 12.39 and 35,200.04, the mean harmonic
-estimate was 24.76, and the mean response norm squared was 3.15.
-
+estimate was 24.76, and the mean response norm squared was 3.15. The
+[He bounds archive](../../benchmarks/he_bounds/README.md) includes the source
+report, training history, matrices, checkpoints and pointwise measurements.
 
 ## What limits the He spectrum?
 

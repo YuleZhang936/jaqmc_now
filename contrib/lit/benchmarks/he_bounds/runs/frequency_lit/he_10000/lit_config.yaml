@@ -1,0 +1,78 @@
+workflow:
+  seed: 3842
+  batch_size: 4096
+  save_path: runs/frequency_lit/he_10000
+  restore_path: null
+logging:
+  level: info
+  stream: stderr
+jax:
+  enable_x64: false
+  debug_infs: false
+  debug_nans: false
+  disable_jit: false
+  default_matmul_precision: float32
+distributed:
+  coordinator_address: null
+  num_processes: 1
+  process_id: 0
+  initialization_timeout: 300
+  wait_second_before_connect: 10.0
+lit:
+  method: frequency_galerkin
+  frequency:
+    functions: 24
+    poles: 128
+    steps: 10000
+    schedule_steps: 10000
+    monitor_every: 500
+    chains: 64
+    draws: 64
+    warmup_sweeps: 100
+    between_sweeps: 1
+    batch_size: 128
+    presamples: 65536
+    monitor_samples: 8192
+    fit_samples: 131072
+    blind_samples: 65536
+    blind_groups: 5
+    eval_chains: 256
+    network_lr: 0.0001
+    mixing_lr: 0.002
+    pole_lr: 0.001
+    rank_tolerance: 1.0e-08
+  axes: z
+  eta: 0.003
+  omega:
+    minimum: 0.75
+    maximum: 1.05
+    points: 1201
+    values: []
+  ground:
+    checkpoint_path: runs/he_standard_seed/ground
+    energy: null
+  response:
+    low_state_steps: 2000
+    correction_steps: 1000
+    orbital_monitor_steps: 250
+    orbital_bootstrap: 2000
+    fit_samples: 65536
+    refit_samples: 131072
+    heads: 32
+    determinants: 16
+    batch_size: 512
+    chains: 1024
+    draws: 4
+    warmup_sweeps: 200
+    between_sweeps: 10
+    presamples: 65536
+    monitor_samples: 65536
+    final_samples: 262144
+    blind_samples: 131072
+    blind_groups: 5
+    bootstrap: 128
+    segment_steps: 500
+    max_steps: 10000
+    learning_rate: 0.0001
+    max_pool_doublings: 3
+    rank_tolerance: 1.0e-08
