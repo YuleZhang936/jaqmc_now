@@ -44,30 +44,18 @@ def measurements(
     Returns:
         Norm spectrum, relative equation residual and normalized source strengths.
     """
+    ns = c.shape[2]
     r = np.linalg.qr(np.column_stack((w, v)), mode="r")
     ar, vr = np.split(r, 2, axis=1)
-    norm, residual_squared, strengths = field_moments(vr, ar, g @ g, c, z)
-    return norm, np.sqrt(residual_squared), strengths
+    x = vr @ c
+    src = vr[:, :ns]
+    diff = ar @ c - z[:, None, None] * x - src
+    src2 = (src**2).sum(0)
+    g2 = g @ g
+    return (abs(x) ** 2).sum(1) / g2, np.sqrt((abs(diff) ** 2).sum(1) / src2), src2 / g2
 
 
-def field_moments(
-    v: np.ndarray, w: np.ndarray, g2: float, c: np.ndarray, z: np.ndarray
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return norm, squared relative residual and source mass on aligned fields."""
-    x = v @ c
-    source = v[:, : c.shape[2]]
-    source_sq = (source**2).sum(0)
-    diff = w @ c - z[:, None, None] * x - source
-    return (
-        (abs(x) ** 2).sum(1) / g2,
-        (abs(diff) ** 2).sum(1) / source_sq,
-        source_sq / g2,
-    )
-
-
-class FrequencySampler:
-    """Neural fields and chain pools shared by frequency-domain methods."""
-
+class FrequencyExperiment:
     def __init__(
         self,
         ground: Ground,
@@ -76,10 +64,9 @@ class FrequencySampler:
         axes: tuple[int, ...],
         seed: int,
     ) -> None:
-        self.p: dict
         self.bank = FrequencyBank(ground, axes)
         self.axes = np.asarray(axes)
-        self.opt = cfg.frequency
+        self.opt = opt = cfg.frequency
         self.z = omega + 1j * cfg.eta
         grid, self.quad = simpson_grid(omega[0], omega[-1], cfg.eta)
         self.train_z = grid + 1j * cfg.eta
@@ -90,6 +77,26 @@ class FrequencySampler:
             self.bank.ne,
             np.geomspace(1, max(128, np.sqrt(2 * omega[-1]) / cfg.eta), 4),
         )
+        self.p = self.bank.initialize(opt.functions, self.rng)
+        self.gamma = jnp.asarray(
+            self.rng.normal(size=(opt.functions + len(axes), opt.poles, len(axes)))
+            * (1e-3 / np.sqrt(opt.poles))
+        )
+        self.poles = jnp.linspace(omega[0], omega[-1], opt.poles)
+        x = self.guide.sample(self.rng, opt.presamples)
+        weight = np.exp(-self.guide.logpdf(x) / 2)
+        (ground_v,) = batched(self.bank.batched_ground, x, opt.batch_size)
+        ground_sq = (ground_v * weight) ** 2
+        center = ground_sq @ x.sum(1) / ground_sq.sum()
+        src = (center - x.sum(1))[:, self.axes] * (ground_v * weight)[:, None]
+        (heads,) = batched(self.bank.batched_values, x, opt.batch_size, self.p)
+        norms = np.r_[(src**2).mean(0), ((heads * weight[:, None]) ** 2).mean(0)]
+        if not np.isfinite(norms).all() or np.min(norms) <= 0:
+            raise ValueError("Unresolved frequency-basis scale in guide calibration")
+        self.gains = np.sqrt(norms[: len(axes)].mean() / norms[len(axes) :])
+        self.density = Density(center, norms)
+        self.initial_network = self.p
+        self.initial_src_norm = (src**2).sum(0) / ground_sq.sum()
 
         def target(
             p: dict, center: jax.Array, norms: jax.Array, x: jax.Array
@@ -104,21 +111,8 @@ class FrequencySampler:
             return logq, self.guide._logpdf(x, jnp, jax.scipy.special.logsumexp)
 
         self.kernels = metropolis_kernel(target)
-
-    def calibrate(self, p: dict) -> None:
-        x = self.guide.sample(self.rng, self.opt.presamples)
-        weight = np.exp(-self.guide.logpdf(x) / 2)
-        (ground_v,) = batched(self.bank.batched_ground, x, self.opt.batch_size)
-        ground_sq = (ground_v * weight) ** 2
-        center = ground_sq @ x.sum(1) / ground_sq.sum()
-        src = (center - x.sum(1))[:, self.axes] * (ground_v * weight)[:, None]
-        (heads,) = batched(self.bank.batched_values, x, self.opt.batch_size, p)
-        norms = np.r_[(src**2).mean(0), ((heads * weight[:, None]) ** 2).mean(0)]
-        if not np.isfinite(norms).all() or np.min(norms) <= 0:
-            raise ValueError("Unresolved frequency-basis scale in guide calibration")
-        self.gains = np.sqrt(norms[: len(self.axes)].mean() / norms[len(self.axes) :])
-        self.density = Density(center, norms)
-        self.initial_src_norm = (src**2).sum(0) / ground_sq.sum()
+        self.training_chain = self.chain(opt.chains)
+        self.loss_grad = jax.jit(jax.value_and_grad(band_loss, argnums=(0, 1, 2, 3)))
 
     def chain(self, n: int) -> Chains:
         return Chains(self.guide, np.random.default_rng(self.rng.integers(2**63)), n)
@@ -143,48 +137,26 @@ class FrequencySampler:
             weights,
         )
 
-
-class FrequencyExperiment(FrequencySampler):
-    def __init__(
-        self,
-        ground: Ground,
-        cfg: LITConfig,
-        omega: np.ndarray,
-        axes: tuple[int, ...],
-        seed: int,
-    ) -> None:
-        super().__init__(ground, cfg, omega, axes, seed)
+    def gradient(self) -> tuple[jax.Array, tuple]:
         opt = self.opt
-        self.p = self.bank.initialize(opt.functions, self.rng)
-        self.gamma = jnp.asarray(
-            self.rng.normal(size=(opt.functions + len(axes), opt.poles, len(axes)))
-            * (1e-3 / np.sqrt(opt.poles))
-        )
-        self.poles = jnp.linspace(omega[0], omega[-1], opt.poles)
-        self.calibrate(self.p)
-        self.initial_network = self.p
-        self.training_chain = self.chain(opt.chains)
-        self.loss_grad = jax.jit(jax.value_and_grad(band_loss, argnums=(0, 1, 2, 3)))
-
-    def gradient(
-        self, chain: Chains | None = None, count: int | None = None
-    ) -> tuple[jax.Array, tuple]:
-        opt = self.opt
-        v, w, _, x, weights = self.fields(
-            opt.chains * opt.draws if count is None else count,
-            self.training_chain if chain is None else chain,
-        )
+        v, w, _, x, weights = self.fields(opt.chains * opt.draws, self.training_chain)
         val, (dg, dl, dv, dw) = self.loss_grad(
             self.gamma, self.poles, v, w, self.train_z, self.quad
         )
         ns = len(self.axes)
-        dp = self.bank.pull_fields(
+        gv = np.asarray(dv[:, ns:]) * weights[:, None] * self.gains
+        gw = np.asarray(dw[:, ns:]) * weights[:, None] * self.gains
+        batch = min(len(x), opt.batch_size)
+        pad = (-len(x)) % batch
+        if pad:
+            x = np.pad(x, ((0, pad), (0, 0), (0, 0)), mode="edge")
+            gv = np.pad(gv, ((0, pad), (0, 0)))
+            gw = np.pad(gw, ((0, pad), (0, 0)))
+        dp = self.bank.pull(
             self.p,
-            x,
-            weights[:, None] * self.gains,
-            np.asarray(dv[:, ns:]),
-            np.asarray(dw[:, ns:]),
-            opt.batch_size,
+            x.reshape(-1, batch, *x.shape[1:]),
+            gv.reshape(-1, batch, gv.shape[1]),
+            gw.reshape(-1, batch, gw.shape[1]),
         )
         return val, (dp, dg, dl)
 
@@ -220,16 +192,10 @@ class FrequencyExperiment(FrequencySampler):
 
     def train(self, path: UPath) -> tuple[list, int, float]:
         opt = self.opt
-        schedules = [
-            optax.cosine_decay_schedule(lr, opt.schedule_steps, alpha=0.001)
+        optimizers = [
+            optax.adam(optax.cosine_decay_schedule(lr, opt.schedule_steps, alpha=0.001))
             for lr in (opt.network_lr, opt.mixing_lr, opt.pole_lr)
         ]
-        network_schedule = schedules[0]
-        if opt.network_lr_floor:
-            schedules[0] = lambda step: jnp.maximum(
-                network_schedule(step), opt.network_lr_floor
-            )
-        optimizers = [optax.adam(schedule) for schedule in schedules]
 
         def update(params: tuple, grad: tuple, state: tuple) -> tuple:
             changes, new_state = zip(

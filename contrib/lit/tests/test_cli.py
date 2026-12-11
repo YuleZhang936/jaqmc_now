@@ -9,12 +9,12 @@ from jaqmc_contrib_lit.cli import lit
 from jaqmc.app.cli import cli as jaqmc_cli
 
 
-def test_lit_plugin_exposes_frequency_diagnostics():
-    assert set(lit.commands) == {"run", "invert", "diagnose"}
-    result = CliRunner().invoke(lit, ["diagnose", "--help"])
+def test_lit_plugin_exposes_only_run_and_invert_commands():
+    assert set(lit.commands) == {"run", "invert"}
+    result = CliRunner().invoke(lit, ["--help"])
     assert result.exit_code == 0
-    for command in ("collect", "solve", "enrich"):
-        assert command in result.output
+    assert "run" in result.output
+    assert "invert" in result.output
 
 
 def test_he_example_configs_resolve_through_public_cli(caplog):

@@ -17,8 +17,7 @@ from jaqmc.utils.checkpoint import tree_to_npz
 
 
 @pytest.mark.parametrize(
-    "method",
-    ["frequency_galerkin", "orbital_tangent", "neural_galerkin", "variational_bounds"],
+    "method", ["frequency_galerkin", "orbital_tangent", "neural_galerkin"]
 )
 def test_public_run_uses_checkpoint_system_and_selected_step(
     tmp_path: Path, method: str
@@ -77,12 +76,7 @@ def test_public_run_uses_checkpoint_system_and_selected_step(
             "lit.frequency.blind_samples=128",
             "lit.response.fit_samples=256",
             "lit.response.refit_samples=512",
-            "lit.axes=z" if method == "variational_bounds" else "lit.axes=xz",
-            *(
-                ["lit.bounds.heads=2", "lit.bounds.steps=2"]
-                if method == "variational_bounds"
-                else []
-            ),
+            "lit.axes=xz",
             "lit.omega.values=[0.3,0.7]",
             "lit.eta=0.03",
             "lit.response.heads=4",
@@ -103,57 +97,6 @@ def test_public_run_uses_checkpoint_system_and_selected_step(
     )
     assert call.exit_code == 0, (call.output, call.exception)
     path = tmp_path / "spectrum/lit_spectrum.npz"
-    if method == "variational_bounds":
-        with (
-            np.load(path) as archive,
-            np.load(path.with_name("bounds_fields.npz")) as fields,
-        ):
-            assert archive["lower"].shape == (3, 2, 2, 2)
-            assert int(archive["parent_dim"]) == 1
-            assert np.isfinite(archive["training_history"]).all()
-            np.testing.assert_allclose(
-                archive["skew_correction"], archive["gap_mismatch"], atol=1e-10
-            )
-            np.testing.assert_allclose(
-                archive["group_min_action"][1:]
-                <= archive["group_min_action"][:1] + 1e-12,
-                True,
-            )
-            c = archive["coefficients"][2, 1, 0]
-            w, v = np.hsplit(fields["holdout"][1], 2)
-            residual = (w - (0.3 + 0.03j) * v) @ (c[:, 0] + 1j * c[:, 1]) - v[:, 0]
-            np.testing.assert_allclose(
-                archive["rho_squared"][2, 1, 1, 0],
-                np.sum(abs(residual) ** 2) / np.sum(v[:, 0] ** 2),
-            )
-        final_dir = tmp_path / "independent"
-        frozen = CliRunner().invoke(
-            cli,
-            [
-                "lit",
-                "run",
-                "--yml",
-                str(path.with_name("lit_config.yaml")),
-                f"workflow.save_path={final_dir}",
-                "workflow.seed=828",
-                f"lit.bounds.parent_run={path.parent}",
-                "lit.bounds.parent_arm=log_ratio",
-                "lit.bounds.steps=0",
-            ],
-        )
-        assert frozen.exit_code == 0, (frozen.output, frozen.exception)
-        with np.load(final_dir / "lit_spectrum.npz") as result:
-            assert result["validation_pool"] == "independent"
-            assert result["lower"].shape == (1, 2, 2, 2)
-            assert result["training_history"].shape == (0, 2)
-        with (
-            np.load(path.with_name("bounds_networks.npz")) as before,
-            np.load(final_dir / "bounds_networks.npz") as after,
-        ):
-            for key in before.files:
-                if key.startswith("networks/"):
-                    np.testing.assert_array_equal(after[key], before[key][2:])
-        return
     data_set = aggregate_lit_npz(path)
     assert data_set.axes == "xz"
     assert data_set.signed_lit.shape == (2, 2)
