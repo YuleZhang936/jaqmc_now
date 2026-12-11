@@ -58,7 +58,18 @@ class LITWorkflow(Workflow):
         counts = [opt.monitor_samples, opt.final_samples, opt.blind_samples]
         if cfg.method == "orbital_tangent":
             counts.extend((opt.fit_samples, opt.refit_samples))
-        if any(n % opt.chains for n in counts):
+        if cfg.method == "frequency_galerkin":
+            f = cfg.frequency
+            if len(self.omega) < 2 or self.omega[-1] <= self.omega[0]:
+                raise ValueError("Frequency training requires a band of positive width")
+            if any(
+                n % f.eval_chains
+                for n in (f.monitor_samples, f.fit_samples, f.blind_samples)
+            ):
+                raise ValueError(
+                    "Evaluation counts must be multiples of frequency.eval_chains"
+                )
+        elif any(n % opt.chains for n in counts):
             raise ValueError("Pool sample counts must be multiples of the chain count")
         if (
             cfg.method == "neural_galerkin"
@@ -90,7 +101,13 @@ class LITWorkflow(Workflow):
         start = perf_counter()
         with jax.enable_x64():
             ground = load_ground(cfg.ground)
-            if cfg.method == "orbital_tangent":
+            if cfg.method == "frequency_galerkin":
+                from jaqmc_contrib_lit.frequency_run import run_frequency
+
+                payload = run_frequency(
+                    ground, cfg, self.omega, self.axes, seed, self.save_path
+                )
+            elif cfg.method == "orbital_tangent":
                 from jaqmc_contrib_lit.orbital_run import run_orbital
 
                 payload = run_orbital(

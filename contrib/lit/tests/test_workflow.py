@@ -16,7 +16,9 @@ from jaqmc.app.molecule.workflow import MoleculeTrainWorkflow
 from jaqmc.utils.checkpoint import tree_to_npz
 
 
-@pytest.mark.parametrize("method", ["orbital_tangent", "neural_galerkin"])
+@pytest.mark.parametrize(
+    "method", ["frequency_galerkin", "orbital_tangent", "neural_galerkin"]
+)
 def test_public_run_uses_checkpoint_system_and_selected_step(
     tmp_path: Path, method: str
 ) -> None:
@@ -58,7 +60,20 @@ def test_public_run_uses_checkpoint_system_and_selected_step(
             f"lit.ground.checkpoint_path={checkpoint}",
             f"workflow.save_path={tmp_path / 'spectrum'}",
             "workflow.seed=827",
-            *(["lit.method=neural_galerkin"] if method == "neural_galerkin" else []),
+            *([f"lit.method={method}"] if method != "frequency_galerkin" else []),
+            "lit.frequency.functions=3",
+            "lit.frequency.poles=7",
+            "lit.frequency.steps=2",
+            "lit.frequency.chains=16",
+            "lit.frequency.draws=4",
+            "lit.frequency.eval_chains=16",
+            "lit.frequency.batch_size=16",
+            "lit.frequency.warmup_sweeps=4",
+            "lit.frequency.presamples=1024",
+            "lit.frequency.monitor_samples=128",
+            "lit.frequency.fit_samples=256",
+            "lit.frequency.blind_groups=2",
+            "lit.frequency.blind_samples=128",
             "lit.response.fit_samples=256",
             "lit.response.refit_samples=512",
             "lit.axes=xz",
@@ -85,6 +100,19 @@ def test_public_run_uses_checkpoint_system_and_selected_step(
     data_set = aggregate_lit_npz(path)
     assert data_set.axes == "xz"
     assert data_set.signed_lit.shape == (2, 2)
+    if method == "frequency_galerkin":
+        with np.load(path) as archive:
+            assert archive["method"] == "frequency_galerkin"
+            assert archive["adam_updates"] == 2
+            assert len(archive["training_omega"]) == 29
+            assert archive["coefficients"].shape == (2, 5, 2)
+            assert archive["stage_norm_by_group"].shape == (2, 3, 2, 2)
+            np.testing.assert_allclose(
+                archive["signed_lit"], archive["stage_norm"][-1].T
+            )
+            assert np.all(archive["stage_residual"] > 0)
+            assert not archive["protocol_passed"]
+        return
     if method == "orbital_tangent":
         with np.load(path) as archive:
             assert archive["adam_updates"] == 0

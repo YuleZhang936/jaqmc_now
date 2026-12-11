@@ -99,11 +99,61 @@ class ResponseConfig:
 
 
 @configurable_dataclass
+class FrequencyTrainingConfig:
+    """Joint frequency-domain training, with counts in configurations.
+
+    Args:
+        functions: Independent full FermiNet copies in addition to the sources.
+        poles: Shared real frequencies of the training expansion.
+        steps: Number of joint Adam updates.
+        schedule_steps: Cosine decay horizon, retained for short diagnostic runs.
+        monitor_every: Updates between independent full-grid evaluations.
+        chains: Persistent training chains.
+        draws: Retained configurations per training chain and update.
+        warmup_sweeps: Adaptation sweeps per new chain.
+        between_sweeps: Sweeps between retained configurations.
+        batch_size: Walker chunk for Hamiltonian derivatives and backpropagation.
+        presamples: Independent guide draws for column scales.
+        monitor_samples: Configurations per development check.
+        fit_samples: Configurations in each of the two final matrix fits.
+        blind_samples: Configurations per blind group.
+        blind_groups: Number of independent blind groups.
+        eval_chains: Parallel chains for development, refits and blind measurements.
+        network_lr: Initial Adam learning rate for the independent networks.
+        mixing_lr: Initial learning rate for the real mixing matrices.
+        pole_lr: Initial learning rate for pole positions in Hartree.
+        rank_tolerance: Relative overlap cutoff for the neural complement.
+    """
+
+    functions: int = Field(default=24, ge=1)
+    poles: int = Field(default=128, ge=2)
+    steps: int = Field(default=10000, ge=1)
+    schedule_steps: int = Field(default=10000, ge=1)
+    monitor_every: int = Field(default=500, ge=1)
+    chains: int = Field(default=64, ge=2)
+    draws: int = Field(default=64, ge=1)
+    warmup_sweeps: int = Field(default=100, ge=1)
+    between_sweeps: int = Field(default=1, ge=1)
+    batch_size: int = Field(default=32, ge=1)
+    presamples: int = Field(default=65536, ge=16)
+    monitor_samples: int = Field(default=8192, ge=16)
+    fit_samples: int = Field(default=131072, ge=16)
+    blind_samples: int = Field(default=65536, ge=16)
+    blind_groups: int = Field(default=5, ge=2)
+    eval_chains: int = Field(default=256, ge=2)
+    network_lr: float = Field(default=1e-4, gt=0)
+    mixing_lr: float = Field(default=2e-3, gt=0)
+    pole_lr: float = Field(default=1e-3, gt=0)
+    rank_tolerance: float = Field(default=1e-8, gt=0, lt=1)
+
+
+@configurable_dataclass
 class LITConfig:
     """Full-space dipole response in atomic units.
 
     Args:
-        method: Current frozen orbital tangent protocol or archived neural benchmark.
+        method: Joint frequency training or an archived response method.
+        frequency: Joint two-stage training and validation options.
         axes: Cartesian diagonal views to include in the spectrum archive.
         eta: Target Lorentz half-width in Hartree.
         omega: Frequency grid shared by training and evaluation.
@@ -111,7 +161,10 @@ class LITConfig:
         response: Neural representation, sampling and training controls.
     """
 
-    method: Literal["orbital_tangent", "neural_galerkin"] = "orbital_tangent"
+    method: Literal["frequency_galerkin", "orbital_tangent", "neural_galerkin"] = (
+        "frequency_galerkin"
+    )
+    frequency: FrequencyTrainingConfig = field(default_factory=FrequencyTrainingConfig)
     axes: str = "xyz"
     eta: float = Field(default=0.003, gt=0, allow_inf_nan=False)
     omega: FrequencyGridConfig = field(default_factory=FrequencyGridConfig)

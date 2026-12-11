@@ -10,14 +10,107 @@ jaqmc lit run --yml contrib/lit/examples/he/config/lit.yml \
   lit.ground.checkpoint_path=runs/ground workflow.save_path=runs/lit
 ```
 
-The default `lit.method=orbital_tangent` implements the December 10, 2026
+The default `lit.method=frequency_galerkin` implements the two stages of
+*从实时神经 Galerkin 到频域 LIT*. The input supplies a signed real FermiNet,
+its all-electron molecular Hamiltonian and the frozen energy offset $E_0$.
+`lit.axes=z` trains and evaluates the $z$ dipole. Several axes train
+independent physical sources using the same networks and pole positions.
+For example, `lit.axes=xyz` averages their three normalized squared residuals.
+
+## Joint learning across the frequency band
+
+Write $A=H-E_0$, $\zeta=\omega+i\eta$, and let $B$ contain the frozen
+centered dipole sources followed by $M$ trainable real functions. Each
+function has its own full FermiNet parameters. Initialization copies the
+ground network, resets one orbital column in every determinant, and scales
+that column's decay rate by a factor ranging from 1 to $1/128$ across
+functions. The number of determinants follows the ground checkpoint. The
+four molecular examples have 16. Independent guide samples estimate the
+dipole center, source norms, and initial function rescalings.
+
+Let $E$ select the source columns. During training the complex coefficients
+are constrained over the whole band by
+
+$$
+C_\theta(\zeta)=-E/\zeta+
+\sum_{k=1}^{K}\gamma_k\frac{\lambda_k}{\zeta(\lambda_k-\zeta)}.
+$$
+
+$\lambda_k$ and $\gamma_k$ are real and trainable, including the source
+rows of $\gamma_k$. The initial centers cover the target band. Each
+independent FermiNet sees the loss at every Simpson frequency. Per
+configuration the code computes $B$ and $AB$ once and combines them with
+all frequencies. It minimizes the mean over sources of the band-integrated
+squared strong residual divided by that source's squared norm. The
+Hamiltonian differentiates every electron coordinate and retains the
+action on the approximate ground state in the source term.
+
+The default uses 24 functions, 128 frequency terms, 64 persistent chains
+and 4,096 configurations per update. The actual importance density is
+proportional to the sum of the squared source and network amplitudes
+divided by their estimated squared norms. New draws are taken for each
+update. The norms are refreshed at development checks. The full-support
+guide supplies independent Metropolis proposals and initial calibration.
+Initial Adam rates for the networks, mixing matrices and pole positions are
+$10^{-4}$, $2\times10^{-3}$ and $10^{-3}$ Ha. They decay with a cosine
+schedule to one thousandth of their initial values over 10,000 updates.
+All stages use the requested width. At $\eta=0.003$ Ha the standard He band
+uses 201 Simpson nodes and 1,201 output frequencies.
+
+A new development pool evaluates the worst relative residual over all
+output points and requested axes every 500 updates. Step zero is eligible.
+`frequency_best.npz` saves all network copies, gains, source centers,
+mixing matrices, frequencies, and the basis scales for the selected step.
+`lit.frequency.steps=500` runs one monitoring interval at the initial portion
+of the standard schedule. `lit.frequency.schedule_steps` controls the decay
+horizon separately.
+
+## Frozen-space projection and independent validation
+
+Two fresh samples of 131,072 configurations each independently estimate
+the overlap $S$, the symmetrized Hamiltonian $h$, and $d=B^\dagger\Phi$.
+The code retains the physical source span and removes numerical redundancy
+in the neural complement. Each fit diagonalizes one projected pencil. At
+each output frequency it solves $(h-\zeta S)C=d$ through that decomposition.
+The two fits use the same selected spatial functions. These final
+coefficients are independent of the training mixing matrices and poles.
+`fit_pole_norm` and `refit_pole_norm` store Eq. (12) evaluated with each
+fitted overlap. Blind norms independently integrate the same responses.
+
+Five fresh groups of 65,536 configurations measure the norm spectrum
+$L=\|BC\|^2$ and relative residual
+$\rho=\|(A-\zeta)BC-\Phi\|/\|\Phi\|$. Thin QR factors on weighted fields
+permit direct norm and residual measurements at all output frequencies.
+All matrices and spectra use the measured ground norm and omit the
+$\eta/\pi$ factor. `stage_norm`, `stage_residual` and their `_se` arrays
+have axes (stage, frequency, selected dipole). The stages are the
+trained rational coefficients, first projected fit, and second projected
+fit. The archive includes per-group measurements, both projected pole sets
+and corresponding dipole amplitudes, and the second fit's norm
+contributions at electron distances beyond 5, 15 and 40 bohr from the
+nearest nucleus. `signed_lit` is the compatibility name for the second
+fit's norm spectrum in this method.
+
+For each source, $\delta=\rho\|\Phi\|/\eta$ bounds the response-amplitude
+error. The internal check uses $2\sqrt L\,\delta+\delta^2$ as a sufficient
+error bound at 2% relative accuracy and also tests $\rho\le0.01$.
+`protocol_passed` records this internal test for both projected refits at
+the full validation budget, requiring the pooled estimate and each blind
+group to pass. External same-width comparisons are made after
+the calculation. Refits, independent groups, and radial shell contributions
+provide separate checks on matrix sensitivity, sampling scatter, and diffuse
+tails. Group errors are conditional on the selected networks and coefficients.
+
+## Archived orbital response
+
+The setting `lit.method=orbital_tangent` implements the December 10, 2026
 manuscript *从 FermiNet 最后一层到频率共享的多电子响应空间*. The input is a real,
 all-electron FermiNet with isotropic orbital envelopes. A checkpoint directory
 selects the latest saved step. Its energy offset defaults to the mean of the
 last 1,000 available training-energy observations through that step.
 An explicit `lit.ground.energy` overrides it.
 
-## Frozen response functions and per-frequency amplitudes
+### Frozen response functions and per-frequency amplitudes
 
 For $A=H-E_0$ and $z=\omega+i\eta$, the driven equation is
 $(A-z)X_a=\Phi_a$, with centered electronic dipole
@@ -41,7 +134,7 @@ Every frequency and polarization has its own coefficients. Bound lines and
 the continuum use the same basis, equation and width. Nuclear data, neural
 parameters and offsets come from the parent checkpoint.
 
-## Training and stability
+### Training and stability
 
 Zero-step runs use 65,536 independent guide draws for normalization.
 The generating mixture assigns 20% each to the ground, the dipole sources
@@ -90,7 +183,7 @@ residual target passes. The previous space is retained on rejection.
 Two successive unsuccessful source-driven attempts or eight attempts end
 this stage.
 
-## Outputs and accuracy checks
+### Outputs and accuracy checks
 
 `orbital_fit.npz` and `orbital_refit.npz` store the pole locations, dipoles,
 rank controls and nominal Ritz vectors. The four `*_development.npz`

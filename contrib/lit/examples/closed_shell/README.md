@@ -1,6 +1,6 @@
 # Archived random-head molecular response at the requested Lorentz width
 
-The orbital-response results for the current default have a separate report. [Frozen-orbital experiments](orbital_response.md)
+The current joint frequency-training results and the earlier frozen-orbital results have separate reports. [Frequency-domain experiments](frequency_response.md) · [Frozen-orbital experiments](orbital_response.md)
 
 He, H₂, Li⁺ and Be were run through the same full-space neural response code on one NVIDIA A100 per run. The excitation grid spacing was 0.00025 Ha and the target half-width was 0.003 Ha throughout. Here $L_z$ is the unnormalized Lorentz transform for the $z$ dipole, without the $\eta/\pi$ factor. All external data were used after the calculations.
 

@@ -13,7 +13,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 from scipy.special import logsumexp
 
-from jaqmc_contrib_lit.config import ResponseConfig
+from jaqmc_contrib_lit.config import FrequencyTrainingConfig, ResponseConfig
 from jaqmc_contrib_lit.network import ResponseNetwork
 
 
@@ -254,7 +254,7 @@ class Chains:
         p: dict,
         kernels: tuple[Callable, Callable],
         count: int,
-        opt: ResponseConfig,
+        opt: ResponseConfig | FrequencyTrainingConfig,
     ) -> tuple[np.ndarray, np.ndarray]:
         rng = self.rng
         n, ne, _ = self.x.shape
