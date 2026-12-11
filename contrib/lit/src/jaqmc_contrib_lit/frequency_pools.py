@@ -12,7 +12,7 @@ from upath import UPath
 
 from jaqmc.utils.checkpoint import tree_from_npz
 from jaqmc.utils.cli import load_yaml
-from jaqmc_contrib_lit.frequency_run import FrequencyExperiment
+from jaqmc_contrib_lit.frequency_run import FrequencyExperiment, FrequencySampler
 from jaqmc_contrib_lit.ground import load_ground
 from jaqmc_contrib_lit.sampling import Density
 from jaqmc_contrib_lit.workflow import LITWorkflow, _write_archive
@@ -66,7 +66,7 @@ def restore(directory: Path, seed: int) -> tuple[FrequencyExperiment, int]:
     return exp, step
 
 
-def sample_factor(exp: FrequencyExperiment, count: int) -> tuple[np.ndarray, float]:
+def sample_factor(exp: FrequencySampler, count: int) -> tuple[np.ndarray, float]:
     """Return a compact joint [AB,B] factor and ground norm on fresh chains."""
     opt = exp.opt
     chain = exp.chain(opt.eval_chains)

@@ -10,6 +10,38 @@ jaqmc lit diagnose solve contrib/lit/examples/closed_shell/frozen_he
 
 [Pointwise data for both panels](frozen_he/spectra.csv)
 
+## Paired variational extensions on He
+
+The [bounds preset](he_bounds.yml) freezes the step-10,000 parent and adds
+four networks per arm. The 1,000 paired Adam updates used seed 41963,
+41 Simpson nodes over 0.750 to 0.810 Ha and $\eta=0.003$ Ha. Two independent
+fits of 131,072 configurations were evaluated on the same five groups of
+65,536 fresh configurations. Each entry below averages all groups and all
+241 development frequencies for one fit.
+
+| Space | Mean $\log(U/D)$, fits 1 / 2 | Mean $\rho^2$, fits 1 / 2 | Window minimum of group-median action (Ha) |
+|---|---:|---:|---:|
+| Parent (25 columns) | 8.832 / 9.503 | 0.538 / 0.543 | 0.1936 |
+| Difference (29 columns) | 8.284 / 8.469 | 0.464 / 0.470 | 0.1652 |
+| Log ratio (29 columns) | 7.491 / 7.804 | 0.459 / 0.475 | 0.1059 |
+
+Both extensions improved all three development criteria. The log-ratio
+arm narrowed the interval further, while the two fits ranked the arms
+differently by mean squared residual. The paired decision selected the
+difference arm. At the held-out first line (0.77975 Ha), the mean response
+norm squared across both fits and all groups was 0.90 for the parent,
+3.09 for the difference arm and 6.05 for the log-ratio arm. The corresponding
+harmonic estimates were 10.12, 18.99 and 39.32. The reference is 19,713.43.
+
+The selected difference space was frozen and refitted twice with seed 41964.
+Five fresh groups evaluated all 1,201 frequencies from 0.750 to 1.050 Ha.
+Direct relative residuals ranged from 0.578 to 0.807 across the 12,010
+measurements. Both fits passed the joint 1% residual and 2% response-norm
+test at 0 of 1,201 frequencies. At the first line, the independent mean
+lower and upper functionals were 12.39 and 35,200.04, the mean harmonic
+estimate was 24.76, and the mean response norm squared was 3.15.
+
+
 ## What limits the He spectrum?
 
 The standard run trains 24 FermiNets. Each returns the sum of 16 signed

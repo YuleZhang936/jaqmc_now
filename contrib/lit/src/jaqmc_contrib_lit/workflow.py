@@ -58,21 +58,8 @@ class LITWorkflow(Workflow):
         counts = [opt.monitor_samples, opt.final_samples, opt.blind_samples]
         if cfg.method == "orbital_tangent":
             counts.extend((opt.fit_samples, opt.refit_samples))
-        if cfg.method == "frequency_galerkin":
-            f = cfg.frequency
-            if f.network_lr_floor > f.network_lr:
-                raise ValueError(
-                    "The network learning rate floor exceeds its initial rate"
-                )
-            if len(self.omega) < 2 or self.omega[-1] <= self.omega[0]:
-                raise ValueError("Frequency training requires a band of positive width")
-            if any(
-                n % f.eval_chains
-                for n in (f.monitor_samples, f.fit_samples, f.blind_samples)
-            ):
-                raise ValueError(
-                    "Evaluation counts must be multiples of frequency.eval_chains"
-                )
+        if cfg.method in ("frequency_galerkin", "variational_bounds"):
+            self._validate_frequency_config()
         elif any(n % opt.chains for n in counts):
             raise ValueError("Pool sample counts must be multiples of the chain count")
         if (
@@ -82,6 +69,48 @@ class LITWorkflow(Workflow):
             raise ValueError(
                 "Coefficient samples must resolve all heads and three dipole sources"
             )
+
+    def _validate_frequency_config(self) -> None:
+        cfg = self.lit_config
+        if cfg.method == "variational_bounds":
+            if cfg.bounds.steps == 0 and not cfg.bounds.parent_run:
+                raise ValueError(
+                    "Frozen bounds validation requires lit.bounds.parent_run"
+                )
+            if len(self.axes) != 1:
+                raise ValueError(
+                    "Variational bounds require one real dipole axis per run"
+                )
+            if (
+                cfg.bounds.parent_run
+                and UPath(cfg.bounds.parent_run).resolve() == self.save_path
+            ):
+                raise ValueError(
+                    "Save the variational extension separately from its parent"
+                )
+        f = cfg.frequency
+        if cfg.method == "frequency_galerkin" and f.network_lr_floor > f.network_lr:
+            raise ValueError("The network learning rate floor exceeds its initial rate")
+        if len(self.omega) < 2 or self.omega[-1] <= self.omega[0]:
+            raise ValueError("Frequency training requires a band of positive width")
+        if any(
+            n % f.eval_chains
+            for n in (f.monitor_samples, f.fit_samples, f.blind_samples)
+        ):
+            raise ValueError(
+                "Evaluation counts must be multiples of frequency.eval_chains"
+            )
+
+    def prepare(self, dry_run: bool = False) -> None:
+        if (
+            self.lit_config.method == "variational_bounds"
+            and not dry_run
+            and self.config_path().exists()
+        ):
+            raise FileExistsError(
+                f"Choose a new output directory for the bounds run: {self.save_path}"
+            )
+        super().prepare(dry_run)
 
     @property
     def citations(self) -> set[Citation]:
@@ -111,6 +140,12 @@ class LITWorkflow(Workflow):
                 payload = run_frequency(
                     ground, cfg, self.omega, self.axes, seed, self.save_path
                 )
+            elif cfg.method == "variational_bounds":
+                from jaqmc_contrib_lit.bounds_run import run_bounds
+
+                payload = run_bounds(
+                    ground, cfg, self.omega, self.axes, seed, self.save_path
+                )
             elif cfg.method == "orbital_tangent":
                 from jaqmc_contrib_lit.orbital_run import run_orbital
 
@@ -130,6 +165,13 @@ class LITWorkflow(Workflow):
             total_seconds=perf_counter() - start,
         )
         _write_archive(self.save_path / "lit_spectrum.npz", payload)
+        if cfg.method == "variational_bounds":
+            logger.info(
+                "Saved %s bounds measurements for %d frequencies",
+                payload["validation_pool"],
+                len(self.omega),
+            )
+            return
         logger.info(
             "Saved %d frequencies. Worst residual %.4g, acceptance %s",
             len(self.omega),

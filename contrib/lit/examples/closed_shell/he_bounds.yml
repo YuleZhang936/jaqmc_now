@@ -1,0 +1,16 @@
+workflow:
+  seed: 41963
+lit:
+  method: variational_bounds
+  ground:
+    checkpoint_path: runs/he_standard_seed/ground
+  axes: z
+  eta: 0.003
+  omega:
+    minimum: 0.750
+    maximum: 0.810
+    points: 241
+  bounds:
+    parent_run: runs/frequency_lit/he_10000
+  frequency:
+    batch_size: 128

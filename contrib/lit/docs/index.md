@@ -17,6 +17,123 @@ its all-electron molecular Hamiltonian and the frozen energy offset $E_0$.
 independent physical sources using the same networks and pole positions.
 For example, `lit.axes=xyz` averages their three normalized squared residuals.
 
+## Two-sided variational bounds
+
+The He development experiment starts from the 24 frozen networks of the
+10,000-step frequency run and the centered $z$-dipole source. It fits two
+extensions using identical initial networks, electron configurations and
+Adam budgets.
+
+~~~bash
+jaqmc lit run --yml contrib/lit/examples/closed_shell/he_bounds.yml \
+  workflow.save_path=runs/frequency_lit/he_bounds_pilot
+~~~
+
+For a single real polarization, `lit.method=variational_bounds` takes
+the source as its first basis column. Write $V$ for the importance-weighted
+basis values, $W$ for the corresponding $(H-E_0)B$ values, $s=V_{:0}$
+and $T=W-\omega V$. Both fields are normalized by the sampled ground norm
+for spectral measurements. A thin QR of $[W,V]$ preserves their inner
+products. At each frequency a column-scaled, pivoted QR solves
+
+$$
+\min_{a,b}\left\|
+\begin{pmatrix}T\\ \eta V\end{pmatrix}
+\begin{pmatrix}a&b\end{pmatrix} -
+\begin{pmatrix}s&0\\0&s\end{pmatrix}
+\right\|_F^2.
+$$
+
+The two columns give the real and imaginary parts of the trial response.
+The functionals evaluated with those coefficients are
+
+$$
+U=\|Va\|^2+\|s-Ta\|^2/\eta^2,\qquad
+D=2s^T Vb/\eta-\|Tb\|^2/\eta^2-\|Vb\|^2.
+$$
+
+With exact inner products, $D\le L\le U$ for the fixed ground state,
+source and energy offset. For $0<D\le U$, the harmonic estimate
+$2UD/(U+D)$ has worst-case relative error $(U-D)/(U+D)$. The separate
+response norm $L_X=\|Va\|^2+\|Vb\|^2$ measures the computed wavefunction.
+Finite Monte Carlo pools give empirical functionals. An invalid interval
+retains both raw values and yields NaN for its harmonic estimate, relative
+width and log ratio.
+
+### Learning new space directions
+
+Each arm adds `lit.bounds.heads` independent FermiNets to the parent.
+The difference arm minimizes the weighted mean of
+$\eta^2(U-D)/\|s\|^2$. The log-ratio arm minimizes the weighted mean of
+$\log(U/D)$. Every update refits both coefficients at every Simpson node.
+The analytic gradient through $V,W$ holds the stationary coefficients,
+importance weights and source fixed. Backpropagation updates the new
+networks. Their gains remain fixed while sampling norms are refreshed
+every 100 updates. The two arms share a sampling density containing
+the source, the parent networks and both sets of new networks.
+
+The example runs 1,000 updates with four new networks per arm,
+$\eta=0.003$ Ha, 41 training nodes and 241 output points over
+$0.750$ to $0.810$ Ha. `lit.omega` selects the output grid. The training
+grid spans its endpoints with Simpson spacing at most $\eta/2$.
+`lit.frequency` supplies the chain, batch, calibration, refit and
+held-out sample counts. The He preset draws 4,096 configurations per update,
+131,072 for each coefficient fit and 65,536 in each of five held-out groups.
+Each run writes to a fresh output directory. An empty `lit.bounds.parent_run` starts a new
+system from its dipole source. A previous bounds run supplies its
+preferred space for a subsequent round. If neither extension qualified,
+the frozen parent is retained. Setting `lit.bounds.parent_arm` to
+`difference` or `log_ratio` selects an arm explicitly. The ground checkpoint, energy, width and polarization
+must agree with the parent.
+
+### Measurements and decisions
+
+`bounds_networks.npz` saves the raw networks, column gains, sampling
+norms and source center. `bounds_fields.npz` stores ground-normalized
+$[W,V]$ factors for two independent coefficient fits and the shared
+held-out groups. `lit_spectrum.npz` contains the training loss history,
+quadrature, coefficients and per-group measurements. Spectral arrays are
+indexed by **space, fit, group, frequency**. `bounds_development.csv`
+has one row per combination. In addition to the functionals and $L_X$,
+the tables record the directly evaluated relative strong residual and
+the minimum action $\min_c\|(W-(\omega+i\eta)V)c\|/\|Vc\|$ on each group.
+
+For each pool, `gap_mismatch` is the directly measured $\rho^2$ minus
+$\eta^2(U-D)/\|s\|^2$. `skew_correction` evaluates the same difference
+independently from the empirical antisymmetric part of $W^T V$.
+The per-fit mean log ratio and mean squared residual include all output
+points and groups. An extension qualifies when both means decrease
+on both fits and the window minimum of the group-median action decreases.
+If both qualify, the log-ratio arm must also outperform the difference arm
+by more than one paired group standard deviation on both metrics and fits.
+`paired_difference_mean` and `paired_difference_sd` report the difference
+arm minus the log-ratio arm for each fit, in the order mean log ratio,
+mean squared residual. `preferred_arm` records the decision, including `none`.
+
+After selecting a space, a zero-update run draws two new fits and fresh
+validation groups for its frozen coefficients. For example, the following
+evaluates the difference arm over the original full He grid.
+
+~~~bash
+jaqmc lit run --yml contrib/lit/examples/closed_shell/he_bounds.yml \
+  lit.bounds.parent_run=runs/frequency_lit/he_bounds_pilot \
+  lit.bounds.parent_arm=difference lit.bounds.steps=0 \
+  lit.omega.maximum=1.050 lit.omega.points=1201 workflow.seed=41964 \
+  workflow.save_path=runs/frequency_lit/he_bounds_validation
+~~~
+
+`bounds_validation.csv` records these independent measurements.
+`group_internal_pass` tests $\rho\le 0.01$ and a valid interval of
+relative half-width at most 0.02 in each row. External accuracy requires
+a separate comparison of $L_X$ with a same-width reference at each point.
+The He scoring script writes `he_bounds_scores.csv`. A frequency passes its
+external test when every group has both $\rho\le 0.01$ and
+$|L_X/L_{\rm ref}-1|\le 0.02$ for that fit.
+
+~~~bash
+python contrib/lit/examples/closed_shell/score_he_bounds.py runs/frequency_lit/he_bounds_validation
+~~~
+
 ## Joint learning across the frequency band
 
 Write $A=H-E_0$, $\zeta=\omega+i\eta$, and let $B$ contain the frozen

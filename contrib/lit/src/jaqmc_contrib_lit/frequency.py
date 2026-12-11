@@ -15,7 +15,9 @@ from jaqmc_contrib_lit.orbital import Ritz
 
 def simpson_grid(a: float, b: float, eta: float) -> tuple[np.ndarray, np.ndarray]:
     # Avoid adding a panel for roundoff when the bandwidth is a multiple of eta.
-    panels = max(1, int(np.ceil(np.nextafter((b - a) / eta, -np.inf))))
+    ratio = (b - a) / eta
+    roundoff = 4 * np.finfo(float).eps * max(abs(a), abs(b), eta) / eta
+    panels = max(1, int(np.ceil(ratio - roundoff)))
     grid = np.linspace(a, b, 2 * panels + 1)
     weights = np.ones(len(grid))
     weights[1:-1:2] = 4
@@ -92,6 +94,31 @@ class FrequencyBank(MolecularHamiltonian):
 
         self.pull = jax.jit(pull)
         self.source_fields = jax.jit(jax.vmap(self.sources, in_axes=(0, None)))
+
+    def pull_fields(
+        self,
+        p: dict,
+        x: np.ndarray,
+        scale: np.ndarray,
+        dv: np.ndarray,
+        dw: np.ndarray,
+        batch_size: int,
+    ) -> dict:
+        """Backpropagate weighted-field adjoints through the raw network outputs.
+
+        Returns:
+            Summed gradient with respect to the supplied network parameters.
+        """
+        batch = min(len(x), batch_size)
+        pad = (-len(x)) % batch
+        xx = np.pad(x, ((0, pad), (0, 0), (0, 0)), mode="edge")
+
+        def chunks(adj: np.ndarray) -> np.ndarray:
+            return np.pad(adj * scale, ((0, pad), (0, 0))).reshape(
+                -1, batch, adj.shape[1]
+            )
+
+        return self.pull(p, xx.reshape(-1, batch, *x.shape[1:]), chunks(dv), chunks(dw))
 
     def initialize(self, count: int, rng: np.random.Generator) -> dict:
         p = jax.tree.map(

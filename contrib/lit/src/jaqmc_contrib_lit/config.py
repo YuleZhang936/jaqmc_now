@@ -150,12 +150,36 @@ class FrequencyTrainingConfig:
 
 
 @configurable_dataclass
+class BoundsConfig:
+    """Paired nested-space training for one polarization.
+
+    Args:
+        parent_run: Completed single-axis frequency or bounds run supplying the
+            frozen space. An empty path starts from the physical source alone.
+        parent_arm: Space to retain from a previous bounds run. The preferred
+            choice follows its paired decision and keeps the parent if neither
+            extension qualified.
+        heads: New FermiNet copies per objective and round.
+        steps: Paired Adam updates in one round. Zero refits and validates a
+            frozen parent on independent chains.
+        learning_rate: Constant Adam learning rate in both arms.
+    """
+
+    parent_run: str = ""
+    parent_arm: Literal["preferred", "difference", "log_ratio"] = "preferred"
+    heads: int = Field(default=4, ge=1)
+    steps: int = Field(default=1000, ge=0)
+    learning_rate: float = Field(default=1e-4, gt=0, allow_inf_nan=False)
+
+
+@configurable_dataclass
 class LITConfig:
     """Full-space dipole response in atomic units.
 
     Args:
-        method: Joint frequency training or an archived response method.
-        frequency: Joint two-stage training and validation options.
+        method: Algorithm for computing the molecular dipole response.
+        frequency: Frequency sampling budgets and joint-training options.
+        bounds: Paired variational objectives and frozen parent selection.
         axes: Cartesian diagonal views to include in the spectrum archive.
         eta: Target Lorentz half-width in Hartree.
         omega: Frequency grid shared by training and evaluation.
@@ -163,9 +187,10 @@ class LITConfig:
         response: Neural representation, sampling and training controls.
     """
 
-    method: Literal["frequency_galerkin", "orbital_tangent", "neural_galerkin"] = (
-        "frequency_galerkin"
-    )
+    method: Literal[
+        "frequency_galerkin", "variational_bounds", "orbital_tangent", "neural_galerkin"
+    ] = "frequency_galerkin"
+    bounds: BoundsConfig = field(default_factory=BoundsConfig)
     frequency: FrequencyTrainingConfig = field(default_factory=FrequencyTrainingConfig)
     axes: str = "xyz"
     eta: float = Field(default=0.003, gt=0, allow_inf_nan=False)
