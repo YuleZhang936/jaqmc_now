@@ -9,6 +9,6 @@ inversion:
   pole_count: 1
   background_order: 0
   fit_omega_min: 0.750
-  fit_omega_max: 0.830
+  fit_omega_max: 0.810
   pole_search_energy_min: 0.750
-  pole_search_energy_max: 0.830
+  pole_search_energy_max: 0.810

@@ -14,8 +14,11 @@ from jaqmc_contrib_lit.orbital import Ritz
 
 
 def simpson_grid(a: float, b: float, eta: float) -> tuple[np.ndarray, np.ndarray]:
-    # Avoid adding a panel for roundoff when the bandwidth is a multiple of eta.
-    panels = max(1, int(np.ceil(np.nextafter((b - a) / eta, -np.inf))))
+    # Compare endpoints so subtracting nearby frequencies cannot add a panel.
+    panels = int((b - a) / eta)
+    if a + panels * eta < b:
+        panels += 1
+    panels = max(1, panels)
     grid = np.linspace(a, b, 2 * panels + 1)
     weights = np.ones(len(grid))
     weights[1:-1:2] = 4

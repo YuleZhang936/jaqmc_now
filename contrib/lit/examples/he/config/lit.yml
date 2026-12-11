@@ -7,5 +7,5 @@ lit:
     checkpoint_path: runs/he_lit/ground
   omega:
     minimum: 0.750
-    maximum: 1.050
-    points: 1201
+    maximum: 0.810
+    points: 241

@@ -257,7 +257,8 @@ with np.load(RAW_PATH) as raw, np.load(FIT_PATH) as fit:
                 "## Local line fit",
                 "",
                 "Article single-width, ordinary unweighted least-squares fit with "
-                "K=1, constant background, and the 0.750-0.830 Ha local window.",
+                f"K=1, constant background, and the {omega[fit_mask].min():.3f}-"
+                f"{omega[fit_mask].max():.3f} Ha local window.",
                 "",
                 f"- excitation energy: {energy:.9f} Ha = {energy_ev:.6f} eV",
                 f"- z-component transition strength I_zn: {i_z:.9f}",

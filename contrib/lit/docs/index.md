@@ -54,8 +54,11 @@ guide supplies independent Metropolis proposals and initial calibration.
 Initial Adam rates for the networks, mixing matrices and pole positions are
 $10^{-4}$, $2\times10^{-3}$ and $10^{-3}$ Ha. They decay with a cosine
 schedule to one thousandth of their initial values over 10,000 updates.
-All stages use the requested width. At $\eta=0.003$ Ha the standard He band
-uses 201 Simpson nodes and 1,201 output frequencies.
+All stages use the requested width. The He example above covers the first
+dipole peak near 0.77975 Ha with 41 Simpson nodes and 241 output frequencies
+from 0.750 to 0.810 Ha at $\eta=0.003$ Ha. The full-band He benchmark in
+{ghsrc}`contrib/lit/examples/closed_shell/he.yml` spans 0.750 to 1.050 Ha
+with 201 Simpson nodes and 1,201 output frequencies.
 
 A new development pool evaluates the worst relative residual over all
 output points and requested axes every 500 updates. Step zero is eligible.

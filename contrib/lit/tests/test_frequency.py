@@ -13,6 +13,15 @@ from jaqmc_contrib_lit.frequency import (
 from jaqmc_contrib_lit.frequency_run import measurements
 
 
+def test_first_peak_quadrature_matches_output_grid() -> None:
+    output = np.linspace(0.750, 0.810, 241)
+    grid, weights = simpson_grid(output[0], output[-1], 0.003)
+    np.testing.assert_allclose(grid, output[::6], rtol=0, atol=2e-16)
+    np.testing.assert_allclose(weights.sum(), 1)
+    extended, _ = simpson_grid(output[0], 0.8101, 0.003)
+    assert len(extended) == 43
+
+
 def test_frequency_expansion_and_joint_gradients() -> None:
     rng = np.random.default_rng(18)
     with jax.enable_x64():

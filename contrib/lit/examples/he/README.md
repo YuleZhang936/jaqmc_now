@@ -45,8 +45,11 @@ jaqmc lit invert \
 
 ## Run the calculation
 
-The response uses one process and 1,201 frequencies spaced by 0.00025 Ha.
-The checkpoint supplies the ground wavefunction and its geometry.
+The response covers the first He dipole peak near 0.77975 Ha. It trains
+24 FermiNets on 41 frequencies from 0.750 to 0.810 Ha and evaluates 241
+frequencies spaced by 0.00025 Ha, with a Lorentz half-width of 0.003 Ha.
+The fixed z-dipole source supplies the 25th basis function. The checkpoint
+supplies the ground wavefunction and its geometry.
 
 ```bash
 contrib/lit/examples/he/scripts/run_calculation.sh
@@ -93,4 +96,4 @@ contrib/lit/examples/he/scripts/reproduce_postprocessing.sh
 This reads `runs/he_lit/lit/lit_spectrum.npz` and creates the inversion fit,
 CSV tables, Markdown report, and PNG/PDF figures under `runs/he_lit/post`.
 The inversion uses one pole, a constant background, ordinary unweighted least
-squares, and the 0.750--0.830 Ha fit window.
+squares, and the same 0.750–0.810 Ha first-peak window.
