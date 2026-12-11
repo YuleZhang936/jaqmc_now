@@ -44,15 +44,25 @@ def measurements(
     Returns:
         Norm spectrum, relative equation residual and normalized source strengths.
     """
-    ns = c.shape[2]
     r = np.linalg.qr(np.column_stack((w, v)), mode="r")
     ar, vr = np.split(r, 2, axis=1)
-    x = vr @ c
-    src = vr[:, :ns]
-    diff = ar @ c - z[:, None, None] * x - src
-    src2 = (src**2).sum(0)
-    g2 = g @ g
-    return (abs(x) ** 2).sum(1) / g2, np.sqrt((abs(diff) ** 2).sum(1) / src2), src2 / g2
+    norm, residual_squared, strengths = field_moments(vr, ar, g @ g, c, z)
+    return norm, np.sqrt(residual_squared), strengths
+
+
+def field_moments(
+    v: np.ndarray, w: np.ndarray, g2: float, c: np.ndarray, z: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return norm, squared relative residual and source mass on aligned fields."""
+    x = v @ c
+    source = v[:, : c.shape[2]]
+    source_sq = (source**2).sum(0)
+    diff = w @ c - z[:, None, None] * x - source
+    return (
+        (abs(x) ** 2).sum(1) / g2,
+        (abs(diff) ** 2).sum(1) / source_sq,
+        source_sq / g2,
+    )
 
 
 class FrequencyExperiment:
@@ -137,9 +147,14 @@ class FrequencyExperiment:
             weights,
         )
 
-    def gradient(self) -> tuple[jax.Array, tuple]:
+    def gradient(
+        self, chain: Chains | None = None, count: int | None = None
+    ) -> tuple[jax.Array, tuple]:
         opt = self.opt
-        v, w, _, x, weights = self.fields(opt.chains * opt.draws, self.training_chain)
+        v, w, _, x, weights = self.fields(
+            opt.chains * opt.draws if count is None else count,
+            self.training_chain if chain is None else chain,
+        )
         val, (dg, dl, dv, dw) = self.loss_grad(
             self.gamma, self.poles, v, w, self.train_z, self.quad
         )
@@ -192,10 +207,16 @@ class FrequencyExperiment:
 
     def train(self, path: UPath) -> tuple[list, int, float]:
         opt = self.opt
-        optimizers = [
-            optax.adam(optax.cosine_decay_schedule(lr, opt.schedule_steps, alpha=0.001))
+        schedules = [
+            optax.cosine_decay_schedule(lr, opt.schedule_steps, alpha=0.001)
             for lr in (opt.network_lr, opt.mixing_lr, opt.pole_lr)
         ]
+        network_schedule = schedules[0]
+        if opt.network_lr_floor:
+            schedules[0] = lambda step: jnp.maximum(
+                network_schedule(step), opt.network_lr_floor
+            )
+        optimizers = [optax.adam(schedule) for schedule in schedules]
 
         def update(params: tuple, grad: tuple, state: tuple) -> tuple:
             changes, new_state = zip(

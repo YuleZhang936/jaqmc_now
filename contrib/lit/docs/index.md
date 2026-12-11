@@ -101,6 +101,68 @@ the calculation. Refits, independent groups, and radial shell contributions
 provide separate checks on matrix sensitivity, sampling scatter, and diffuse
 tails. Group errors are conditional on the selected networks and coefficients.
 
+## Controlled frequency experiments
+
+The diagnostics take a completed frequency run, including its selected checkpoint,
+spectrum and resolved configuration. They keep the original ground state, dipole
+center, half-width and output grid. A fresh sampling seed controls the experiment.
+
+~~~bash
+jaqmc lit diagnose collect runs/frequency_lit/he_10000 runs/frequency_lit/he_diagnosis
+jaqmc lit diagnose solve runs/frequency_lit/he_diagnosis
+jaqmc lit diagnose enrich runs/frequency_lit/he_10000 runs/frequency_lit/he_enrich
+~~~
+
+`collect` uses four independent fits at each of the original and quadrupled fit
+budgets. Each fit starts fresh chains. The original number and size of blind
+groups are drawn separately. The thin QR factors of the weighted $[AB,B]$
+and ground norms in `fields.npz` suffice to refit every frequency on a CPU.
+Four further draws per chain layout estimate pairwise gradient cosines for the
+networks, residues and poles. The controls use four times as many chains,
+first at fixed total configurations when the original draws are divisible by
+four, then at fixed draws per chain. `--gradients 0` skips this probe.
+
+`solve` fits the original trained coefficients, real residues at fixed poles,
+independent complex minimum-residual coefficients per frequency, and the
+Galerkin projection. Only the two residual-minimizing refits solve a new
+least-squares problem. The real frequency features are whitened at the original
+Simpson nodes. The fit retains the previously trained residues in directions
+below the numerical singular-value threshold of $10^{-11}$ relative to the
+largest. `comparison.npz` stores norms and squared relative residuals with
+axes (sample budget, fit replicate, blind group, method, frequency, dipole).
+The independent widths of the fitted eigenmodes use
+$\|(A-\epsilon_j)u_j\|/\|u_j\|$. Variation across fits measures matrix
+sensitivity. Variation across blind groups measures integration uncertainty at
+fixed coefficients. External reference spectra enter the scoring after fitting.
+
+`enrich` starts two arms with the same added FermiNets (four by default) and
+freezes the parent networks, their residues and their pole positions. Both arms
+use the same 500 updates, configurations, normalization and initial network
+learning rate. The ordinary arm learns the added networks and residue rows
+against the band loss. The guided arm fits the added functions to real directions
+of $(I-P)ABc(z)$, where $P$ projects onto the parent space. Pivoted QR on a
+development pool chooses independent directions across the training grid and
+dipoles. Fresh draws from one density containing both final extensions support
+two independent Galerkin fits and blind tests of the parent and both extensions.
+`extension_networks.npz` records the learned parameters, target frequencies,
+training losses and directions. In `extension.npz` the norm and squared relative
+residual axes are (arm, fit, blind group, frequency, dipole).
+
+For a learning-rate control, adding `lit.frequency.network_lr_floor=1e-5`
+to the original run sets an absolute floor only on the network cosine schedule.
+The default zero preserves the original decay. A new save path keeps runs paired
+by seed, ground checkpoint and training budget.
+
+For the archived He reference at $\eta=0.003$ Ha, pointwise 2% accuracy on
+all 1,201 frequencies requires at least 38 positive Lorentzian poles.
+The standard single-axis bank provides at most 25. A separate frozen
+determinant experiment exposed 25, 97 and 385 directions at the same
+checkpoint. The largest space produced 17–18 continuum poles across two
+fits, while its projected full-grid median relative errors were 68–71%.
+The example includes the exact capacity check, paired fitting and blind
+scoring commands, and pointwise data.
+{ghsrc}`contrib/lit/examples/closed_shell/frequency_controls.md`
+
 ## Archived orbital response
 
 The setting `lit.method=orbital_tangent` implements the December 10, 2026

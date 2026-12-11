@@ -60,6 +60,10 @@ class LITWorkflow(Workflow):
             counts.extend((opt.fit_samples, opt.refit_samples))
         if cfg.method == "frequency_galerkin":
             f = cfg.frequency
+            if f.network_lr_floor > f.network_lr:
+                raise ValueError(
+                    "The network learning rate floor exceeds its initial rate"
+                )
             if len(self.omega) < 2 or self.omega[-1] <= self.omega[0]:
                 raise ValueError("Frequency training requires a band of positive width")
             if any(

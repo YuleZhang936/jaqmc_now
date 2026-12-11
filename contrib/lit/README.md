@@ -15,3 +15,10 @@ jaqmc lit run --yml contrib/lit/examples/he/config/lit.yml \
 The output records the trained rational response, both projected refits,
 blind norm spectra, residuals, and statistical errors for each stage.
 [Theory and configuration](docs/index.md) · [Four-system measurements](examples/closed_shell/frequency_response.md)
+
+Frozen-space coefficient, sampling and basis-extension controls run through
+`jaqmc lit diagnose`. On He the 25-dimensional projection falls below the
+verified 38-pole minimum for 2% accuracy across the reference grid.
+Exposing all 384 frozen determinants gives the continuum additional poles,
+while the first-line response remains sensitive to the fit.
+[Experimental controls](docs/index.md#controlled-frequency-experiments) · [He measurements and reproduction](examples/closed_shell/frequency_controls.md#what-limits-the-he-spectrum)

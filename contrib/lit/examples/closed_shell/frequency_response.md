@@ -166,3 +166,5 @@ python "$ex/frequency_tail.py" runs/frequency_lit/he_500 runs/frequency_lit/he_t
 ~~~
 
 [Full-grid molecular spectra, blind errors, residuals and radial tail fractions](frequency_results.csv)
+
+[Independent sampling, coefficient and response-space controls on the selected He checkpoint](frequency_controls.md)

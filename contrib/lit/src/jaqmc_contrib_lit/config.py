@@ -120,6 +120,7 @@ class FrequencyTrainingConfig:
         blind_groups: Number of independent blind groups.
         eval_chains: Parallel chains for development, refits and blind measurements.
         network_lr: Initial Adam learning rate for the independent networks.
+        network_lr_floor: Absolute lower bound on the network learning rate.
         mixing_lr: Initial learning rate for the real mixing matrices.
         pole_lr: Initial learning rate for pole positions in Hartree.
         rank_tolerance: Relative overlap cutoff for the neural complement.
@@ -142,6 +143,7 @@ class FrequencyTrainingConfig:
     blind_groups: int = Field(default=5, ge=2)
     eval_chains: int = Field(default=256, ge=2)
     network_lr: float = Field(default=1e-4, gt=0)
+    network_lr_floor: float = Field(default=0.0, ge=0)
     mixing_lr: float = Field(default=2e-3, gt=0)
     pole_lr: float = Field(default=1e-3, gt=0)
     rank_tolerance: float = Field(default=1e-8, gt=0, lt=1)
