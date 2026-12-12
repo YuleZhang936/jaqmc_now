@@ -51,15 +51,21 @@ def determinant(matrix: jax.Array) -> jax.Array:
     return _large_determinant(matrix)
 
 
-class MolecularHamiltonian:
-    """Fixed-nuclei Coulomb Hamiltonian shifted by the checkpoint energy."""
+class CoulombHamiltonian:
+    """All-electron Hamiltonian with an optional constant energy shift."""
 
-    def __init__(self, ground: Ground) -> None:
-        self.ground = ground
-        self.spins = ground.system.electron_spins
+    def __init__(
+        self,
+        spins: tuple[int, int],
+        atoms: jax.Array,
+        charges: jax.Array,
+        shift: float = 0.0,
+    ) -> None:
+        self.spins = spins
         self.ne = sum(self.spins)
-        self.atoms = ground.data.atoms
-        self.charges = ground.data.charges
+        self.atoms = atoms
+        self.charges = charges
+        self.shift = shift
 
     def potential(self, x: jax.Array) -> jax.Array:
         nuclei = self.atoms
@@ -73,7 +79,7 @@ class MolecularHamiltonian:
             ).sum()
             - (self.charges / jnp.linalg.norm(x[:, None, :] - nuclei, axis=-1)).sum()
             + (1 / jnp.linalg.norm(x[i] - x[j], axis=-1)).sum()
-            - self.ground.energy
+            - self.shift
         )
 
     def action(
@@ -89,6 +95,19 @@ class MolecularHamiltonian:
             0, x.size, lambda i, t: t + second(directions[i]), jnp.zeros_like(value)
         )
         return value, self.potential(x) * value - 0.5 * lap
+
+
+class MolecularHamiltonian(CoulombHamiltonian):
+    """Fixed-nuclei Coulomb Hamiltonian shifted by the checkpoint energy."""
+
+    def __init__(self, ground: Ground) -> None:
+        super().__init__(
+            ground.system.electron_spins,
+            ground.data.atoms,
+            ground.data.charges,
+            ground.energy,
+        )
+        self.ground = ground
 
 
 class ResponseNetwork(MolecularHamiltonian):
@@ -312,7 +331,7 @@ class ResponseNetwork(MolecularHamiltonian):
         return out
 
     def values(self, p: dict, x: jax.Array) -> jax.Array:
-        f = self.features.apply({}, x, self.atoms)
+        f = self.features(x, self.atoms)
         one, two = f["ae_features"], f["ee_features"]
         for i, layer in enumerate(p["single"]):
             inp = self.aggregate(one, two)

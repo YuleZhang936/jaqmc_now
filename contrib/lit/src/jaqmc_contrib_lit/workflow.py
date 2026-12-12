@@ -46,6 +46,9 @@ class LITWorkflow(Workflow):
         cfg = self.lit_config
         self.axes = _axis_indices(cfg.axes)
         self.omega = _lit_omega_grid(cfg)
+        if cfg.method == "nes_vmc":
+            self._validate_nes()
+            return
         if self.omega.max() <= 0:
             raise ValueError(
                 "A positive upper frequency is required for radial initialization"
@@ -79,6 +82,16 @@ class LITWorkflow(Workflow):
                 "Coefficient samples must resolve all heads and three dipole sources"
             )
 
+    def _validate_nes(self) -> None:
+        cfg = self.lit_config
+        opt = cfg.response
+        if cfg.ground.checkpoint_path or cfg.ground.energy is not None:
+            raise ValueError("NES infers its ground state from lit.nes.system")
+        if any(n % opt.chains for n in (opt.fit_samples, opt.blind_samples)):
+            raise ValueError("NES pool sizes must be multiples of response.chains")
+        if opt.fit_samples < cfg.nes.states:
+            raise ValueError("Insufficient samples for the NES state overlap")
+
     @property
     def citations(self) -> set[Citation]:
         return super().citations | {citations.lit}
@@ -100,29 +113,23 @@ class LITWorkflow(Workflow):
         )
         start = perf_counter()
         with jax.enable_x64():
-            ground = load_ground(cfg.ground)
-            if cfg.method == "frequency_galerkin":
-                from jaqmc_contrib_lit.frequency_run import run_frequency
+            if cfg.method == "nes_vmc":
+                from jaqmc_contrib_lit.nes_run import run_nes
 
-                payload = run_frequency(
-                    ground, cfg, self.omega, self.axes, seed, self.save_path
-                )
-            elif cfg.method == "orbital_tangent":
-                from jaqmc_contrib_lit.orbital_run import run_orbital
-
-                payload = run_orbital(
-                    ground, cfg, self.omega, self.axes, seed, self.save_path
-                )
+                payload = run_nes(cfg, self.omega, self.axes, seed, self.save_path)
             else:
-                payload = self._run_neural(ground, seed, start)
+                ground = load_ground(cfg.ground)
+                payload = self._run_from_ground(ground, seed, start)
+                payload.update(
+                    ground_energy=ground.energy,
+                    ground_step=ground.step,
+                    electrons=ground.system.electron_spins,
+                )
         payload.update(
             axes=cfg.axes.lower(),
             omega=self.omega,
             eta=cfg.eta,
             seed=seed,
-            ground_energy=ground.energy,
-            ground_step=ground.step,
-            electrons=ground.system.electron_spins,
             total_seconds=perf_counter() - start,
         )
         _write_archive(self.save_path / "lit_spectrum.npz", payload)
@@ -133,8 +140,18 @@ class LITWorkflow(Workflow):
             payload["protocol_passed"],
         )
 
-    def _run_neural(self, ground: Ground, seed: int, start: float) -> dict:
+    def _run_from_ground(self, ground: Ground, seed: int, start: float) -> dict:
         cfg = self.lit_config
+        if cfg.method == "frequency_galerkin":
+            from jaqmc_contrib_lit.frequency_run import run_frequency
+
+            return run_frequency(
+                ground, cfg, self.omega, self.axes, seed, self.save_path
+            )
+        if cfg.method == "orbital_tangent":
+            from jaqmc_contrib_lit.orbital_run import run_orbital
+
+            return run_orbital(ground, cfg, self.omega, self.axes, seed, self.save_path)
         trainer = Trainer(ground, self.omega, cfg.eta, cfg.response, seed)
         preparation = perf_counter() - start
         stage, change = trainer.train(self._save_monitor)

@@ -29,6 +29,10 @@ def test_he_example_configs_resolve_through_public_cli(caplog):
         jaqmc_cli,
         ["lit", "run", "--yml", str(config_dir / "lit.yml"), "--dry-run"],
     )
+    nes = runner.invoke(
+        jaqmc_cli,
+        ["lit", "run", "--yml", str(config_dir / "nes.yml"), "--dry-run"],
+    )
     inversion = runner.invoke(
         jaqmc_cli,
         ["lit", "invert", "--yml", str(config_dir / "invert.yml"), "--dry-run"],
@@ -36,7 +40,10 @@ def test_he_example_configs_resolve_through_public_cli(caplog):
 
     assert ground.exit_code == 0, ground.output
     assert spectrum.exit_code == 0, spectrum.output
+    assert nes.exit_code == 0, nes.output
     assert inversion.exit_code == 0, inversion.output
+    assert "method: nes_vmc" in caplog.text
+    assert "points: 1201" in caplog.text
     assert "minimum: 0.75" in caplog.text
     assert "determinants:" in caplog.text
     assert "pole_count: 1" in caplog.text

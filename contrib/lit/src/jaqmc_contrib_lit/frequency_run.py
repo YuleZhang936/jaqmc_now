@@ -14,6 +14,7 @@ import optax
 from upath import UPath
 
 from jaqmc.utils.checkpoint import tree_to_npz
+from jaqmc_contrib_lit.common import response_statistics
 from jaqmc_contrib_lit.config import LITConfig
 from jaqmc_contrib_lit.frequency import (
     FrequencyBank,
@@ -23,7 +24,6 @@ from jaqmc_contrib_lit.frequency import (
     simpson_grid,
 )
 from jaqmc_contrib_lit.ground import Ground
-from jaqmc_contrib_lit.inversion import lit_block_statistics
 from jaqmc_contrib_lit.sampling import (
     Chains,
     Density,
@@ -346,21 +346,16 @@ class FrequencyExperiment:
         y = np.asarray(norms)
         rho = np.asarray(residual)
         src = np.asarray(strengths)
-        # Each group estimates a normalized integral. Equal-size independent
-        # groups provide repeatability errors at fixed functions and coefficients.
-        norm = y.mean(0)
-        rel = np.sqrt((rho**2 * src[:, None, None, :]).mean(0) / src.mean(0))
-        n = opt.blind_groups
-        rho_jack = np.sqrt(
-            ((rho**2 * src[:, None, None, :]).sum(0) - (rho**2 * src[:, None, None, :]))
-            / (src.sum(0) - src)[:, None, None, :]
-        )
-        delta = rel * np.sqrt(src.mean(0)) / self.z.imag[:, None]
-        bound = 2 * np.sqrt(norm) * delta + delta**2
-        valid = (rel <= 0.01) & (bound <= norm * 0.02 / 1.02)
-        group_delta = rho * np.sqrt(src[:, None, None, :]) / self.z.imag[:, None]
-        group_pass = (rho <= 0.01) & (
-            2 * np.sqrt(y) * group_delta + group_delta**2 <= y * 0.02 / 1.02
+        result.update(
+            response_statistics(
+                y,
+                rho,
+                src,
+                self.z,
+                ["rational", "fit", "refit"],
+                opt.fit_samples,
+                opt.blind_samples,
+            )
         )
         result.update(
             method="frequency_galerkin",
@@ -370,30 +365,9 @@ class FrequencyExperiment:
             training_poles=self.poles,
             source_centers=self.density.center,
             guide_source_strength=self.initial_src_norm,
-            source_strength=src.mean(0),
-            source_strength_se=src.std(0, ddof=1) / np.sqrt(n),
             blind_position_sum=position_sum,
             coefficients=coeff[-1],
             rational_coefficients=train_c,
-            stage_names=["rational", "fit", "refit"],
-            stage_norm=norm,
-            stage_residual=rel,
-            stage_norm_se=y.std(0, ddof=1) / np.sqrt(n),
-            stage_residual_se=rho_jack.std(0) * np.sqrt(n - 1),
-            stage_norm_by_group=y,
-            stage_residual_by_group=rho,
-            stage_error_bound=bound,
-            stage_internal_pass=valid,
-            stage_group_internal_pass=group_pass,
-            internal_residual_passed=(rel <= 0.01).all(axis=(1, 2)),
-            protocol_passed=bool(
-                valid[1:].all()
-                and group_pass[:, 1:].all()
-                and n >= 5
-                and opt.blind_samples >= 65536
-                and opt.fit_samples >= 131072
-            ),
-            validation_pool="blind",
             tail_radii=[5.0, 15.0, 40.0],
             tail_norm_by_group=tail,
             blind_importance_ess=weight_stats,
@@ -415,22 +389,7 @@ class FrequencyExperiment:
                     )
                 )
             ),
-            signed_lit=norm[-1].T,
-            norm_lit=norm[-1].T,
-            broadened=norm[-1].T * self.z.imag / np.pi,
-            signed_lit_jackknife_blocks=y[:, -1].transpose(2, 1, 0),
-            equation_relative_residual=rel[-1].T,
-            worst_relative_residual=rel[-1].max(1),
-            error_bound_monitor=bound[-1].T,
-            error_d_valid=np.isfinite(bound[-1].T),
             eval_pool_sha256=[digest.hexdigest()] * ns,
-            fit_samples=opt.fit_samples,
-            blind_samples=opt.blind_samples,
-        )
-        stat = lit_block_statistics(result["signed_lit_jackknife_blocks"])
-        result.update(
-            signed_lit_standard_error=stat.standard_error,
-            signed_lit_covariance=stat.covariance,
         )
         return result
 

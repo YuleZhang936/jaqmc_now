@@ -7,13 +7,14 @@ results, tables, reports, or figures are checked in.
 ## Contents
 
 - `config/ground.yml`: He ground-state training configuration.
+- `config/nes.yml`: static five-state NES-VMC and full-band derivative response.
 - `config/lit.yml`: joint frequency training with frozen-space Galerkin refits and z-axis spectrum output.
 - `config/invert.yml`: one-pole, constant-background inversion configuration.
 - `scripts/run_calculation.sh`: ground-state and LIT GPU calculation.
 - `scripts/reproduce_postprocessing.sh`: inversion, tables, report, and figures.
 - `scripts/post.py`: deterministic report and plotting code.
 
-All generated files are written under `runs/he_lit` by default. Set
+The shell scripts write under `runs/he_lit` by default. Set
 `JAQMC_LIT_RUN_ROOT` to use a different output directory.
 
 ## Install
@@ -38,12 +39,32 @@ jaqmc lit run \
   --yml contrib/lit/examples/he/config/lit.yml \
   --dry-run
 
+jaqmc lit run \
+  --yml contrib/lit/examples/he/config/nes.yml \
+  --dry-run
+
 jaqmc lit invert \
   --yml contrib/lit/examples/he/config/invert.yml \
   --dry-run
 ```
 
-## Run the calculation
+## Run the static five-state calculation
+
+The NES workflow starts from the He geometry and HF orbitals. The YAML
+specifies 50,000 energy updates with 20,480 joint walkers. A short run
+can override those settings while retaining the same fit and validation
+sample counts.
+
+```bash
+jaqmc lit run --yml contrib/lit/examples/he/config/nes.yml \
+  lit.nes.walkers=1024 lit.nes.steps=10000 workflow.save_path=runs/he_nes_pilot
+```
+
+The output includes `nes_network.npz` and `lit_spectrum.npz`. The
+[method guide](../../docs/index.md#static-nes-vmc-and-frozen-orbital-derivatives)
+describes the archived matrices and independent estimates.
+
+## Run the frequency-trained calculation
 
 The response covers the first He dipole peak near 0.77975 Ha. It trains
 24 FermiNets on 41 frequencies from 0.750 to 0.810 Ha and evaluates 241

@@ -1,0 +1,32 @@
+workflow:
+  seed: 3842
+lit:
+  method: nes_vmc
+  axes: z
+  eta: 0.003
+  omega:
+    minimum: 0.750
+    maximum: 1.050
+    points: 1201
+  nes:
+    system:
+      atoms:
+        - symbol: He
+          coords: [0, 0, 0]
+    states: 5
+    determinants: 1
+    layers: 4
+    width: 64
+    pair_width: 16
+    spin_penalty: 1.0
+    pretrain_steps: 10000
+    steps: 50000
+    walkers: 20480
+    moves: 30
+    rank_tolerance: 1.0e-6
+  response:
+    fit_samples: 131072
+    blind_samples: 65536
+    blind_groups: 5
+    chains: 512
+    between_sweeps: 2

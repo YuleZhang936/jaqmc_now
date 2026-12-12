@@ -8,6 +8,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from jaqmc.app.molecule.config import MoleculeConfig
 from jaqmc.utils.config import configurable_dataclass
 
 
@@ -148,11 +149,53 @@ class FrequencyTrainingConfig:
 
 
 @configurable_dataclass
+class NESConfig:
+    """Static natural excited states and frozen last-layer response.
+
+    Args:
+        system: All-electron geometry and spin populations.
+        states: Number of jointly optimized states including the ground state.
+        determinants: Spin-block determinant products per state.
+        layers: Number of shared interaction layers.
+        width: Final single-electron feature count before the constant feature.
+        pair_width: Pair feature count.
+        hf_basis: PySCF basis for ordered orbital initialization.
+        pretrain_steps: Orbital regression updates.
+        steps: Static NES energy updates.
+        walkers: Joint configurations per NES update.
+        moves: Metropolis proposals per joint walker per update.
+        learning_rate: Initial Adam rate for the energy trace.
+        spin_penalty: Coefficient of total spin squared during training in Ha.
+        tail_weight: Weight of the normalized diffuse proposal in the matrix density.
+        rank_tolerance: Relative cutoff on the source-orthogonal correlation matrix.
+        checkpoint: Frozen NES parameters for repeating the matrix integration.
+    """
+
+    system: MoleculeConfig = field(default_factory=MoleculeConfig)
+    states: int = Field(default=5, ge=1)
+    determinants: int = Field(default=1, ge=1)
+    layers: int = Field(default=4, ge=1)
+    width: int = Field(default=64, ge=1)
+    pair_width: int = Field(default=16, ge=1)
+    hf_basis: str = "aug-cc-pvtz"
+    pretrain_steps: int = Field(default=10000, ge=1)
+    steps: int = Field(default=50000, ge=1)
+    walkers: int = Field(default=20480, ge=2)
+    moves: int = Field(default=30, ge=1)
+    learning_rate: float = Field(default=0.0003, gt=0)
+    spin_penalty: float = Field(default=0.0, ge=0)
+    tail_weight: float = Field(default=0.05, ge=0)
+    rank_tolerance: float = Field(default=1e-6, gt=0, lt=1)
+    checkpoint: str = ""
+
+
+@configurable_dataclass
 class LITConfig:
     """Full-space dipole response in atomic units.
 
     Args:
-        method: Joint frequency training or an archived response method.
+        method: Molecular response solver.
+        nes: Static multistate wavefunction and training options.
         frequency: Joint two-stage training and validation options.
         axes: Cartesian diagonal views to include in the spectrum archive.
         eta: Target Lorentz half-width in Hartree.
@@ -161,9 +204,10 @@ class LITConfig:
         response: Neural representation, sampling and training controls.
     """
 
-    method: Literal["frequency_galerkin", "orbital_tangent", "neural_galerkin"] = (
-        "frequency_galerkin"
-    )
+    method: Literal[
+        "nes_vmc", "frequency_galerkin", "orbital_tangent", "neural_galerkin"
+    ] = "frequency_galerkin"
+    nes: NESConfig = field(default_factory=NESConfig)
     frequency: FrequencyTrainingConfig = field(default_factory=FrequencyTrainingConfig)
     axes: str = "xyz"
     eta: float = Field(default=0.003, gt=0, allow_inf_nan=False)

@@ -1,7 +1,124 @@
 # Frequency-shared molecular NQS–LIT
 
-A dipole response calculation takes the trained ground-state FermiNet
-checkpoint, nuclear geometry and a frequency interval in Hartree.
+## Static NES-VMC and frozen orbital derivatives
+
+The He example trains five states directly from the nuclear geometry and
+evaluates 1,201 frequencies from 0.75 to 1.05 Ha at $\eta=0.003$ Ha.
+The following short run uses 1,024 joint walkers and 10,000 energy updates.
+
+```bash
+uv sync --package jaqmc-contrib-lit
+source .venv/bin/activate
+jaqmc lit run --yml contrib/lit/examples/he/config/nes.yml \
+  lit.nes.walkers=1024 lit.nes.steps=10000 workflow.save_path=runs/he_nes_pilot
+```
+
+The YAML sets the proposed larger budget of 20,480 walkers and 50,000
+updates. Each walker contains $K$ complete electron configurations.
+`lit.nes.system` defines an all-electron molecule in the same format
+as {class}`~jaqmc.app.molecule.config.MoleculeConfig`. The target spin
+is $|M_S|$. The He preset uses a spin penalty of 1 Ha. The default
+`lit.nes.spin_penalty=0` gives the physical energy trace.
+
+### Static training and ground-state inference
+
+A shared two-stream FermiNet supplies 64 single-electron and 16 pair
+features per layer. Each state has separate spin-block orbital weights,
+biases and exponential envelopes. PySCF supplies ordered HF targets
+for orbital regression. For singlet targeting, the occupation list
+covers distinct spatial promotions first. The He preset includes the
+ground configuration and four singly excited configurations.
+
+For $F_{ia}=\psi_a(R_i)$ and $G_{ia}=(H+\lambda S^2)\psi_a(R_i)$,
+the Metropolis sampler moves one row at a time with density proportional
+to $|\det F|^2$. Adam uses the sample covariance gradient
+$2\operatorname{Cov}(\mathrm{Tr}(F^{-1}G),\nabla\log|\det F|)$.
+The training objective depends only on the static Hamiltonian and
+target spin. The determinant ensemble follows
+[Pfau et al., Science 385 (2024)](https://doi.org/10.1126/science.adn0137).
+
+The workflow saves the frozen parameters and trace history in
+`nes_network.npz`. Setting `lit.nes.checkpoint` to this file repeats the
+physical inference and response integration with the saved network.
+A fresh ensemble with density proportional to $\sum_a|\psi_a|^2$
+estimates the physical Hamiltonian, overlap and spin matrices.
+The lowest root with $\langle S^2\rangle$ within $S+1$ of $S(S+1)$
+defines $g$ and $E_0$. The archived spin and variance diagnostics
+measure how well this approximate root represents the ground state.
+
+### Frozen derivative basis
+
+The columns are the centered sources $\Phi_q=(D_q-\langle D_q\rangle)g$
+and all first derivatives of the raw amplitudes with respect to their
+final linear orbital weights and biases. With $K$ states, $d$ determinant
+products per state, $N$ electrons and width $M$, the derivative count
+is $KdN(M+1)$. For He this gives 650 derivatives and one $z$ source.
+The contractions of these derivatives with the original orbital weights
+recover the raw states. Their overlap determines the retained rank.
+
+The full coordinate Laplacian acts on each column, including the term
+$(D_q-\langle D_q\rangle)(H-E_0)g$ in the source action.
+The integration density combines the ground, the mean of the scaled
+squared column amplitudes, and a normalized guide covering nuclei,
+electron pairs and diffuse regions. All columns use the same draw and
+inverse square root density weight. The ground norm fixes the common
+scale. Two independent fits each use `lit.response.fit_samples` draws.
+
+Each fit protects the source span, projects it out of the derivatives,
+normalizes the complement by column norm and discards overlap modes
+below the relative `lit.nes.rank_tolerance` cutoff. One diagonalization
+of the symmetrized projected $H-E_0$ gives Ritz shifts $\epsilon_n$ and
+transition dipoles $t_{nq}$. At any requested frequency,
+
+$$
+L_{B,q}(\omega;\eta) =
+\sum_n \frac{|t_{nq}|^2}{(\epsilon_n-\omega)^2+\eta^2}.
+$$
+
+In `lit_spectrum.npz`, `fit_projected_lit` and `refit_projected_lit`
+store these sums. New frequencies can be evaluated from the saved
+energies and dipoles. The corresponding coefficients and residuals
+must be reevaluated at each new shift. The archive contains the fitted
+Ritz vectors and each blind group's overlap, action and squared-action
+matrices for this purpose. For example, the first fit on a finer He grid
+can be evaluated directly from the archive.
+
+```python
+import numpy as np
+
+with np.load("runs/he_nes_pilot/lit_spectrum.npz") as spectrum:
+    energy = spectrum["fit_energies"]
+    dipole = spectrum["fit_dipoles"][:, 0]
+    omega = np.linspace(0.75, 0.81, 601)
+    z = omega + 1j * spectrum["eta"]
+    amplitudes = dipole[:, None] / (energy[:, None] - z)
+    projected_lit = (abs(amplitudes) ** 2).sum(axis=0)
+```
+
+### Independent checks
+
+For $A=H-E_0$, $z=\omega+i\eta$, fixed coefficients $c$ and raw fields
+$V=B/\sqrt{\Pi}$, $W=AB/\sqrt{\Pi}$, the independent check measures
+$\|Wc-V(zc+e_q)\|/\|Ve_q\|$. Near cancellation the live calculation
+evaluates the residual directly on the weighted fields.
+`stage_norm` and `stage_residual` have axes fit, frequency and polarization.
+`signed_lit` exposes the second fit's independently measured norm to the
+inversion workflow. Group errors are conditional on fixed fit coefficients.
+The two fits reveal additional variation from matrix sampling.
+
+`independent_metric` evaluates the first fit's Ritz overlap in the second
+pool. `ground_validation` contains the ground energy shift, squared defect,
+spin expectation and overlaps with the centered sources. The two
+`*_validation_ritz` arrays give per-group norms, spin expectations and
+spin defects. `blind_importance_ess` measures weight concentration before
+accounting for serial correlation. The internal 1% residual and 2%
+resolvent-bound checks below apply to the inferred ground state.
+Comparison with an external spectrum at matched width is a separate test.
+
+## Frequency-trained Galerkin calculation
+
+This solver uses a trained ground-state FermiNet checkpoint that also
+supplies the nuclear geometry.
 
 ```bash
 uv sync --package jaqmc-contrib-lit
