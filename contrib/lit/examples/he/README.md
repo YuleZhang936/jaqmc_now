@@ -8,6 +8,7 @@ results, tables, reports, or figures are checked in.
 
 - `config/ground.yml`: He ground-state training configuration.
 - `config/nes.yml`: static five-state NES-VMC and full-band derivative response.
+- `config/nes_second.yml`: ten states with nested first- and second-order spaces.
 - `config/lit.yml`: joint frequency training with frozen-space Galerkin refits and z-axis spectrum output.
 - `config/invert.yml`: one-pole, constant-background inversion configuration.
 - `scripts/run_calculation.sh`: ground-state and LIT GPU calculation.
@@ -43,10 +44,32 @@ jaqmc lit run \
   --yml contrib/lit/examples/he/config/nes.yml \
   --dry-run
 
+jaqmc lit run \
+  --yml contrib/lit/examples/he/config/nes_second.yml \
+  --dry-run
+
 jaqmc lit invert \
   --yml contrib/lit/examples/he/config/invert.yml \
   --dry-run
 ```
+
+## Compare orbital derivatives on the same ten-state network
+
+```bash
+jaqmc lit run --yml contrib/lit/examples/he/config/nes_second.yml \
+  lit.nes.walkers=1024 lit.nes.steps=30000 'lit.nes.second_order_columns=[512]' \
+  workflow.save_path=runs/he_nes_second
+
+jaqmc lit run --yml contrib/lit/examples/he/config/nes_second.yml \
+  lit.nes.checkpoint=runs/he_nes_second/nes_network.npz \
+  workflow.save_path=runs/he_nes_nested
+```
+
+The second command skips training. It evaluates the first-order baseline
+and prefixes of 512, 1,024 and 2,048 second derivatives on common samples.
+The preset specifies 50,000 updates and 20,480 joint walkers for a fresh
+training run without overrides. The [method guide](../../docs/index.md#second-order-screening)
+describes the screening cost, archive keys and held-out residuals.
 
 ## Run the static five-state calculation
 

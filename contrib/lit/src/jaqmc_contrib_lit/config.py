@@ -169,6 +169,13 @@ class NESConfig:
         tail_weight: Weight of the normalized diffuse proposal in the matrix density.
         rank_tolerance: Relative cutoff on the source-orthogonal correlation matrix.
         checkpoint: Frozen NES parameters for repeating the matrix integration.
+        save_steps: Intermediate energy updates at which to save frozen networks.
+        second_order_columns: Increasing prefix sizes of the graph-pivoted second
+            derivatives. An empty tuple keeps the first-order calculation.
+        pilot_samples: Independent configurations for graph-norm selection.
+        screen_tolerance: Minimum residual length for a normalized graph column.
+        diagnostic_omega: Frequencies for a separate minimum-residual fit in Ha.
+        diagnostic_samples: Independent configurations for the diagnostic fit.
     """
 
     system: MoleculeConfig = field(default_factory=MoleculeConfig)
@@ -187,6 +194,12 @@ class NESConfig:
     tail_weight: float = Field(default=0.05, ge=0)
     rank_tolerance: float = Field(default=1e-6, gt=0, lt=1)
     checkpoint: str = ""
+    save_steps: tuple[int, ...] = ()
+    second_order_columns: tuple[int, ...] = ()
+    pilot_samples: int = Field(default=8192, ge=2)
+    screen_tolerance: float = Field(default=1e-7, gt=0, lt=1)
+    diagnostic_omega: tuple[float, ...] = ()
+    diagnostic_samples: int = Field(default=8192, ge=2)
 
 
 @configurable_dataclass

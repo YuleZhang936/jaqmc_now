@@ -33,6 +33,10 @@ def test_he_example_configs_resolve_through_public_cli(caplog):
         jaqmc_cli,
         ["lit", "run", "--yml", str(config_dir / "nes.yml"), "--dry-run"],
     )
+    second = runner.invoke(
+        jaqmc_cli,
+        ["lit", "run", "--yml", str(config_dir / "nes_second.yml"), "--dry-run"],
+    )
     inversion = runner.invoke(
         jaqmc_cli,
         ["lit", "invert", "--yml", str(config_dir / "invert.yml"), "--dry-run"],
@@ -41,6 +45,8 @@ def test_he_example_configs_resolve_through_public_cli(caplog):
     assert ground.exit_code == 0, ground.output
     assert spectrum.exit_code == 0, spectrum.output
     assert nes.exit_code == 0, nes.output
+    assert second.exit_code == 0, second.output
+    assert "second_order_columns: [512, 1024, 2048]" in caplog.text
     assert inversion.exit_code == 0, inversion.output
     assert "method: nes_vmc" in caplog.text
     assert "points: 1201" in caplog.text

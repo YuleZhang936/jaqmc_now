@@ -59,8 +59,10 @@ class NESNetwork(CoulombHamiltonian):
             log_decay=jnp.zeros((*shape, len(self.atoms))),
         )
 
-    def orbitals(self, p: dict, x: jax.Array) -> tuple[jax.Array, ...]:
-        """Return blocks with axes state, determinant, orbital, electron."""
+    def orbital_factors(
+        self, p: dict, x: jax.Array
+    ) -> tuple[jax.Array, tuple[jax.Array, ...]]:
+        """Return shared features with bias and each spin's row-specific envelopes."""
         features = self.features(x, self.atoms)
         h, pair = features["ae_features"], features["ee_features"]
         off_diagonal = 1 - jnp.eye(self.ne)[:, :, None]
@@ -77,35 +79,93 @@ class NESNetwork(CoulombHamiltonian):
             if i < len(p["pair"]):
                 pair = layer(pair, pair, p["pair"][i]) * off_diagonal
         h = jnp.column_stack((h, jnp.ones(self.ne)))
-        blocks = []
+        envelopes = []
         for s in self.channels:
             radial = features["r_ae"][s]
             decay = jnp.exp(p["log_decay"][:, :, s])
             env = (
                 p["pi"][:, :, s, None, :] * jnp.exp(-decay[..., None, :] * radial)
             ).sum(-1)
-            blocks.append(env * (p["weight"][:, :, s] @ h[s].T))
-        return tuple(blocks)
+            envelopes.append(env)
+        return h, tuple(envelopes)
+
+    def orbital_blocks(
+        self, weight: jax.Array, h: jax.Array, envelopes: tuple[jax.Array, ...]
+    ) -> tuple[jax.Array, ...]:
+        return tuple(
+            env * (weight[:, :, s] @ h[s].T)
+            for s, env in zip(self.channels, envelopes, strict=True)
+        )
+
+    def orbitals(self, p: dict, x: jax.Array) -> tuple[jax.Array, ...]:
+        """Return blocks with axes state, determinant, orbital, electron."""
+        return self.orbital_blocks(p["weight"], *self.orbital_factors(p, x))
 
     def states(self, p: dict, x: jax.Array) -> jax.Array:
+        return self.combine(self.orbitals(p, x))
+
+    def combine(self, blocks: tuple[jax.Array, ...]) -> jax.Array:
         terms = jnp.ones((self.opt.states, self.opt.determinants))
-        for block in self.orbitals(p, x):
+        for block in blocks:
             terms = terms * determinant(block)
         return terms.sum(1)
 
-    def amplitudes(self, p: dict, x: jax.Array) -> tuple[jax.Array, jax.Array]:
-        """Return raw states and all row replacements, including the bias.
+    def second_indices(self) -> np.ndarray:
+        """Return indices (state, determinant, row i, row j, feature mu, feature nu)."""
+        width = self.opt.width + 1
+        i, j = np.triu_indices(self.ne, 1)
+        a, k, pair, mu, nu = np.indices(
+            (self.opt.states, self.opt.determinants, len(i), width, width),
+            dtype=np.int32,
+        ).reshape(5, -1)
+        return np.column_stack((a, k, i[pair], j[pair], mu, nu)).astype(np.int32)
+
+    def double_replacements(
+        self,
+        weight: jax.Array,
+        h: jax.Array,
+        envelopes: tuple[jax.Array, ...],
+        indices: jax.Array,
+    ) -> jax.Array:
+        """Return mixed amplitude derivatives from two distinct row replacements."""
+        a, k, i, j, mu, nu = indices.T
+        if self.spins == (1, 1):
+            # Gather entries of the two-electron outer product before multiplying.
+            up, down = envelopes
+            return (up[a, k, 0, 0] * h[0, mu]) * (down[a, k, 0, 0] * h[1, nu])
+        terms = jnp.ones(len(indices))
+        for s, env in zip(self.channels, envelopes, strict=True):
+            rows = jnp.arange(s.start, s.stop)
+            block = (weight[:, :, s] @ h[s].T)[a, k]
+            for row, feature in ((i, mu), (j, nu)):
+                block = jnp.where(
+                    (rows == row[:, None])[:, :, None],
+                    h[s].T[feature, None, :],
+                    block,
+                )
+            terms *= determinant(block * env[a, k])
+        return terms
+
+    def amplitudes(
+        self, p: dict, x: jax.Array, second: jax.Array | None = None
+    ) -> tuple[jax.Array, jax.Array]:
+        """Return raw states, all single replacements and requested double replacements.
 
         Each weight belongs to exactly one state. Differentiating the sum
         produces its state-specific derivative even when a determinant vanishes.
         """
+        h, envelopes = self.orbital_factors(p, x)
 
         def summed(weight: jax.Array) -> tuple[jax.Array, jax.Array]:
-            psi = self.states({**p, "weight": weight}, x)
+            psi = self.combine(self.orbital_blocks(weight, h, envelopes))
             return psi.sum(), psi
 
         derivative, psi = jax.grad(summed, has_aux=True)(p["weight"])
-        return psi, derivative.ravel()
+        first = derivative.ravel()
+        if second is None:
+            return psi, first
+        extra = self.double_replacements(p["weight"], h, envelopes, second)
+        return psi, jnp.concatenate((first, extra))
 
     def spin_squared(
         self, fun: Callable[[jax.Array], jax.Array], x: jax.Array, value: jax.Array

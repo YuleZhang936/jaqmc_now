@@ -4,6 +4,7 @@
 """Frequency-shared, full-space molecular NQS–LIT workflow."""
 
 import logging
+from itertools import pairwise
 from time import perf_counter
 from uuid import uuid4
 
@@ -87,7 +88,29 @@ class LITWorkflow(Workflow):
         opt = cfg.response
         if cfg.ground.checkpoint_path or cfg.ground.energy is not None:
             raise ValueError("NES infers its ground state from lit.nes.system")
-        if any(n % opt.chains for n in (opt.fit_samples, opt.blind_samples)):
+        nes = cfg.nes
+        sizes = [opt.fit_samples, opt.blind_samples]
+        levels = nes.second_order_columns
+        if levels:
+            ne = sum(nes.system.electron_spins)
+            pairs = nes.states * nes.determinants * (ne * (ne - 1) // 2)
+            count = pairs * (nes.width + 1) ** 2
+            if levels[0] <= 0 or any(b <= a for a, b in pairwise(levels)):
+                raise ValueError(
+                    "Second-order prefix sizes must increase from a positive value"
+                )
+            if levels[-1] > count:
+                raise ValueError(f"Only {count} second-order candidates exist")
+            if nes.tail_weight <= 0:
+                raise ValueError(
+                    "Second-order screening requires a positive tail weight"
+                )
+            sizes.append(nes.pilot_samples)
+        if nes.diagnostic_omega:
+            if not np.isfinite(nes.diagnostic_omega).all():
+                raise ValueError("Diagnostic frequencies must be finite")
+            sizes.append(nes.diagnostic_samples)
+        if any(n % opt.chains for n in sizes):
             raise ValueError("NES pool sizes must be multiples of response.chains")
         if opt.fit_samples < cfg.nes.states:
             raise ValueError("Insufficient samples for the NES state overlap")

@@ -18,37 +18,83 @@ def nes_projection(
 
     Returns:
         Excitation energies, Ritz vectors in the raw basis and transition dipoles.
+    """
+    return nested_projections(overlap, action, sources, tolerance, (len(overlap),))[0]
+
+
+def nested_projections(
+    overlap: np.ndarray,
+    action: np.ndarray,
+    sources: int,
+    tolerance: float,
+    ends: tuple[int, ...],
+) -> list[Ritz]:
+    """Protect the sources and all previously retained modes at each prefix.
+
+    Returns:
+        A Galerkin eigensystem for every requested column prefix.
 
     Raises:
         ValueError: A requested physical source has zero norm.
     """
-    s = overlap
-    if np.any(np.diag(s)[:sources] <= 0):
+    if np.any(np.diag(overlap)[:sources] <= 0):
         raise ValueError("Zero dipole source in NES projection")
-    values, vectors = linalg.eigh(s[:sources, :sources])
+    values, vectors = linalg.eigh(overlap[:sources, :sources])
     keep = values > np.finfo(float).eps * sources * values[-1]
-    source = vectors[:, keep] / np.sqrt(values[keep])
-    cross = source @ (source.T @ s[:sources, sources:])
-    gram = s[sources:, sources:] - s[sources:, :sources] @ cross
-    diag = np.diag(gram)
-    active = diag > np.finfo(float).eps * len(s) * np.diag(s)[sources:]
-    scale = np.sqrt(diag[active])
-    normalized = gram[np.ix_(active, active)] / scale[:, None] / scale
-    values, vectors = linalg.eigh((normalized + normalized.T) / 2)
-    keep = values > tolerance * values.max(initial=0.0)
-    tail = np.zeros((len(diag), keep.sum()))
-    tail[active] = vectors[:, keep] / scale[:, None] / np.sqrt(values[keep])
-    transform = np.block(
-        [
-            [source, -cross @ tail],
-            [np.zeros((len(diag), source.shape[1])), tail],
-        ]
-    )
-    h = transform.T @ action @ transform
-    metric = transform.T @ s @ transform
-    energies, rotation = linalg.eigh((h + h.T) / 2, (metric + metric.T) / 2)
-    u = transform @ rotation
-    return Ritz(energies, u, u.T @ s[:, :sources])
+    prior = vectors[:, keep] / np.sqrt(values[keep])
+    models = []
+    for end in ends:
+        start = len(prior)
+        s = overlap[:end, :end]
+        # The preceding Ritz vectors are orthonormal in this same sample metric.
+        cross = prior @ (prior.T @ s[:start, start:])
+        gram = s[start:, start:] - s[start:, :start] @ cross
+        diag = np.diag(gram)
+        active = diag > np.finfo(float).eps * end * np.diag(s)[start:]
+        scale = np.sqrt(diag[active])
+        normalized = gram[np.ix_(active, active)] / scale[:, None] / scale
+        values, vectors = linalg.eigh((normalized + normalized.T) / 2)
+        keep = values > tolerance * values.max(initial=0.0)
+        tail = np.zeros((len(diag), keep.sum()))
+        tail[active] = vectors[:, keep] / scale[:, None] / np.sqrt(values[keep])
+        transform = np.block(
+            [[prior, -cross @ tail], [np.zeros((len(diag), prior.shape[1])), tail]]
+        )
+        h = transform.T @ action[:end, :end] @ transform
+        metric = transform.T @ s @ transform
+        energies, rotation = linalg.eigh((h + h.T) / 2, (metric + metric.T) / 2)
+        prior = transform @ rotation
+        models.append(Ritz(energies, prior, prior.T @ s[:, :sources]))
+    return models
+
+
+def minimum_residual(
+    v: np.ndarray, w: np.ndarray, models: list[Ritz], shift: complex, tolerance: float
+) -> tuple[list[np.ndarray], list[int], np.ndarray]:
+    """Fit independent least-squares coefficients in each retained Ritz space.
+
+    QR of the augmented fields preserves the least-squares norms for all
+    prefixes. The SVD acts on the reduced operator, avoiding normal equations.
+
+    Returns:
+        Raw coefficients, effective ranks and in-sample residuals for each fit.
+    """
+    axes = models[0].dipoles.shape[1]
+    augmented = np.column_stack((w - shift * v, v[:, :axes]))
+    (r,) = linalg.qr(augmented, mode="r", overwrite_a=True)
+    rhs = r[: v.shape[1] + axes, -axes:]
+    results, ranks, residuals = [], [], []
+    mass = linalg.norm(rhs, axis=0)
+    for model in models:
+        u = model.vectors
+        operator = r[: len(rhs), : len(u)] @ u
+        y, _, rank, _ = linalg.lstsq(
+            operator, rhs, cond=tolerance, lapack_driver="gelsd"
+        )
+        results.append(u @ y)
+        ranks.append(rank)
+        residuals.append(linalg.norm(operator @ y - rhs, axis=0) / mass)
+    return results, ranks, np.asarray(residuals)
 
 
 @dataclass
@@ -78,7 +124,7 @@ class ValidationFields:
         )
 
         def form(left: np.ndarray, matrix: np.ndarray, right: np.ndarray) -> np.ndarray:
-            return (left.conj() * (matrix @ right)).sum(0).real
+            return (left.conj() * (matrix[:m, :m] @ right)).sum(0).real
 
         norm = form(c, self.overlap, c)
         diagonal = form(c, self.squared, c) + form(u, self.overlap, u)
@@ -87,7 +133,7 @@ class ValidationFields:
         small = np.flatnonzero(residual <= 1e-8 * diagonal)
         for offset in range(0, len(small), 32):
             idx = small[offset : offset + 32]
-            diff = self.w @ c[:, idx] - self.v @ u[:, idx]
+            diff = self.w[:, :m] @ c[:, idx] - self.v[:, :m] @ u[:, idx]
             residual[idx] = (abs(diff) ** 2).sum(0)
         mass = np.diag(self.overlap)[:axes]
         return norm.reshape(n, axes), np.sqrt(residual.reshape(n, axes) / mass)

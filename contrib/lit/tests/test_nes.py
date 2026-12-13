@@ -9,8 +9,14 @@ import numpy as np
 import pytest
 from jaqmc_contrib_lit.config import NESConfig
 from jaqmc_contrib_lit.nes import NESNetwork, nes_energy, nes_score
-from jaqmc_contrib_lit.nes_projection import ValidationFields, nes_projection
+from jaqmc_contrib_lit.nes_projection import (
+    ValidationFields,
+    minimum_residual,
+    nes_projection,
+    nested_projections,
+)
 from jaqmc_contrib_lit.nes_sampling import GroundRoot, NESFields
+from jaqmc_contrib_lit.nes_screening import graph_pivots
 from jaqmc_contrib_lit.nes_training import ordered_occupations
 
 from jaqmc.app.molecule.config.atom import AtomBuilder
@@ -101,7 +107,7 @@ def test_physical_source_and_derivative_action() -> None:
             np.zeros(2),
             1.0,
         )
-        basis = NESFields(net, p, root, (2,))
+        basis = NESFields(net, p, root, (2,), net.second_indices())
         v, w, spin = basis.fields(x)
         grad = jax.grad(lambda y: net.states(p, y) @ root.coefficients)(x)
         np.testing.assert_allclose(
@@ -147,3 +153,101 @@ def test_joint_source_projection_and_independent_residual() -> None:
         np.linalg.norm(residual, axis=1) / np.linalg.norm(v[:, :2], axis=0),
         rtol=1e-9,
     )
+
+
+@pytest.mark.parametrize(("symbol", "count"), [("He", 42250), ("Be", 253500)])
+def test_double_replacements_at_nodes_and_euler_identity(
+    symbol: str, count: int
+) -> None:
+    system = AtomBuilder(symbol=symbol)()
+    assert NESNetwork(NESConfig(system=system, states=10)).second_indices().shape == (
+        count,
+        6,
+    )
+    rng = np.random.default_rng(578)
+    with jax.enable_x64():
+        net = NESNetwork(
+            NESConfig(system=system, states=2, determinants=2, width=3, layers=1)
+        )
+        p = net.initialize(rng)
+        p["weight"] = p["weight"].at[1, 0, 0].set(0)
+        x = jnp.asarray(rng.normal(size=(net.ne, 3)))
+        index = net.second_indices()
+        assert np.all(index[:, 2] < index[:, 3])
+        assert len(np.unique(index, axis=0)) == len(index)
+        _, columns = net.amplitudes(p, x, jnp.asarray(index))
+        first = columns[: p["weight"].size].reshape(p["weight"].shape)
+        second = columns[p["weight"].size :]
+        for j in range(1, net.ne):
+            ids = np.flatnonzero(np.all(index[:, :4] == [1, 0, 0, j], axis=1))
+            block = second[ids].reshape(4, 4)
+            np.testing.assert_allclose(
+                block @ p["weight"][1, 0, j], first[1, 0, 0], atol=1.0e-13
+            )
+            u, v = rng.normal(size=(2, 4))
+
+            def replaced(t: float) -> jax.Array:
+                a = p["weight"].at[1, 0, 0].set(u).at[1, 0, j].add(t * v)
+                return net.states({**p, "weight": a}, x)[1]
+
+            np.testing.assert_allclose(
+                u @ block @ v, (replaced(1.0) - replaced(-1.0)) / 2, atol=1.0e-13
+            )
+        if symbol == "Be":
+            _, swapped = net.amplitudes(
+                p, x.at[:2].set(x[:2][::-1]), jnp.asarray(index)
+            )
+            np.testing.assert_allclose(swapped, -columns, atol=1.0e-13)
+
+
+def test_graph_pivots_protect_sources_and_single_replacements() -> None:
+    rng = np.random.default_rng(111)
+    graph = rng.normal(size=(24, 11))
+    graph[:, 3] = graph[:, 2]
+    graph[:, 4] = graph[:, 0] + graph[:, 2]
+    graph[:, 9] = 0
+    graph[:, 10] = graph[:, 6] * 3
+    with jax.enable_x64():
+        order, residual, rank = graph_pivots(graph.copy(), 1, 3, 7, 1e-7)
+        short, _, _ = graph_pivots(graph.copy(), 1, 3, 2, 1e-7)
+    assert rank == 3 and len(order) == 4
+    np.testing.assert_array_equal(short, order[:2])
+    assert set(order).isdisjoint({0, 5})
+    candidate = graph[:, 4:]
+    normalized = candidate / np.maximum(np.linalg.norm(candidate, axis=0), 1.0e-20)
+    for i, pick in enumerate(order):
+        selected = np.column_stack((graph[:, :3], candidate[:, order[:i]]))
+        q, _ = np.linalg.qr(selected)
+        lengths = np.linalg.norm(normalized - q @ (q.T @ normalized), axis=0)
+        np.testing.assert_allclose(residual[i], lengths.max(), atol=1.0e-13)
+        np.testing.assert_allclose(residual[i], lengths[pick], atol=1.0e-13)
+
+
+def test_nested_ritz_and_diagnostic_svd_use_fixed_subspaces() -> None:
+    rng = np.random.default_rng(39)
+    v = rng.normal(size=(40, 9))
+    v[:, 5] = v[:, 1] + v[:, 2]
+    w = rng.normal(size=v.shape)
+    w[:, 5] = w[:, 1] + w[:, 2]
+    fits = nested_projections(v.T @ v, v.T @ w, 2, 1.0e-8, (5, 7, 9))
+    assert [len(f.energy) for f in fits] == [5, 6, 8]
+    z = 0.78 + 0.003j
+    c, ranks, fitted = minimum_residual(v, w, fits, z, 1.0e-10)
+    assert ranks == [5, 6, 8]
+    previous = np.empty((len(v), 0))
+    blind = ValidationFields.from_fields(v, w)
+    for model, coeff, fit_rho in zip(fits, c, fitted, strict=True):
+        m = len(model.vectors)
+        phi = v[:, :m] @ model.vectors
+        np.testing.assert_allclose(phi @ (phi.T @ previous), previous, atol=1.0e-12)
+        np.testing.assert_allclose(phi @ model.dipoles, v[:, :2], atol=1.0e-12)
+        previous = phi
+        operator = w[:, :m] - z * v[:, :m]
+        exact = np.linalg.lstsq(operator, v[:, :2], rcond=1.0e-10)[0]
+        np.testing.assert_allclose(operator @ coeff, operator @ exact, atol=1.0e-12)
+        _, rho = blind.measure(coeff[None], np.array([z]))
+        expected = np.linalg.norm(operator @ exact - v[:, :2], axis=0) / np.linalg.norm(
+            v[:, :2], axis=0
+        )
+        np.testing.assert_allclose(rho[0], expected)
+        np.testing.assert_allclose(fit_rho, expected)

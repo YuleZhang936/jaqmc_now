@@ -4,6 +4,7 @@
 """Ordered HF orbital initialization and determinant-ensemble VMC."""
 
 import logging
+from collections.abc import Callable
 from itertools import combinations
 from time import perf_counter
 
@@ -165,7 +166,9 @@ def joint_moves(
 
 
 def train_nes(
-    net: NESNetwork, rng: np.random.Generator
+    net: NESNetwork,
+    rng: np.random.Generator,
+    save: Callable[[dict, np.ndarray, np.ndarray], None] | None = None,
 ) -> tuple[dict, np.ndarray, np.ndarray]:
     opt = net.opt
     start = perf_counter()
@@ -213,6 +216,8 @@ def train_nes(
         x, acceptance = sample(p, x, draw, width)
         p, state, energy, variance = update(p, state, x)
         history.append(jnp.stack((energy, variance, acceptance)))
+        if save is not None and step in opt.save_steps and step < opt.steps:
+            save(p, np.asarray(history), occ)
         if step == 1 or step % 500 == 0 or step == opt.steps:
             if not np.isfinite(float(energy) + float(variance)):
                 raise FloatingPointError(f"Nonfinite NES joint energy at step {step}")
@@ -256,16 +261,26 @@ def frozen_parameters(
                     raise ValueError(f"NES checkpoint differs in {name}")
             restored = tree_from_npz(data, {"params": net.initialize(rng)})
             return restored["params"], data["history"]
-    params, history, occupations = train_nes(net, rng)
-    _write_archive(
-        path / "nes_network.npz",
-        dict(
-            **metadata,
-            **tree_to_npz({"params": params}),
-            history=history,
-            occupations=occupations,
-            seed=seed,
-            spin_penalty=net.opt.spin_penalty,
-        ),
-    )
+
+    def save(params: dict, history: np.ndarray, occupations: np.ndarray) -> None:
+        step = len(history)
+        name = (
+            "nes_network.npz"
+            if step == net.opt.steps
+            else f"nes_network_{step:06d}.npz"
+        )
+        _write_archive(
+            path / name,
+            dict(
+                **metadata,
+                **tree_to_npz({"params": params}),
+                history=history,
+                occupations=occupations,
+                seed=seed,
+                spin_penalty=net.opt.spin_penalty,
+            ),
+        )
+
+    params, history, occupations = train_nes(net, rng, save)
+    save(params, history, occupations)
     return params, history

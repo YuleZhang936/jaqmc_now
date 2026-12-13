@@ -14,8 +14,13 @@ from upath import UPath
 from jaqmc_contrib_lit.common import response_statistics
 from jaqmc_contrib_lit.config import LITConfig
 from jaqmc_contrib_lit.nes import NESNetwork
-from jaqmc_contrib_lit.nes_projection import ValidationFields, nes_projection
+from jaqmc_contrib_lit.nes_projection import (
+    ValidationFields,
+    minimum_residual,
+    nested_projections,
+)
 from jaqmc_contrib_lit.nes_sampling import NESFields, NESPool, infer_ground
+from jaqmc_contrib_lit.nes_screening import screen_derivatives
 from jaqmc_contrib_lit.nes_training import frozen_parameters
 from jaqmc_contrib_lit.orbital import Ritz
 from jaqmc_contrib_lit.sampling import Guide
@@ -24,37 +29,84 @@ logger = logging.getLogger(__name__)
 
 
 def fit_response(
-    pool: NESPool, z: np.ndarray, ns: int, label: str, result: dict
-) -> Ritz:
+    pool: NESPool, z: np.ndarray, ends: tuple[int, ...], result: dict
+) -> dict[str, Ritz]:
+    """Return the paired fits on independent chains, sharing samples across prefixes."""
+    ns = len(pool.fields.axes)
+    tolerance = pool.fields.net.opt.rank_tolerance
+    fitted = []
+    for name in ("fit", "refit"):
+        v, w, _, _x = pool.draw(pool.opt.fit_samples)
+        v, w = v[:, 1:], w[:, 1:]
+        s, action = v.T @ v, v.T @ w
+        del v, w
+        result[f"{name}_overlap"] = s
+        result[f"{name}_action"] = action
+        result[f"{name}_relative_skew"] = linalg.norm(action - action.T) / linalg.norm(
+            action
+        )
+        fitted.append(nested_projections(s, action, ns, tolerance, ends))
+    models = {}
+    for end, pair in zip(ends, zip(*fitted, strict=True), strict=True):
+        prefix = (
+            ""
+            if end == ends[-1]
+            else ("first_" if end == ends[0] else f"second_{end - ends[0]}_")
+        )
+        for name, model in zip(("fit", "refit"), pair, strict=True):
+            label = prefix + name
+            models[label] = model
+            logger.info(
+                "NES %s retained %d of %d columns", label, len(model.energy), end
+            )
+            result.update(
+                {
+                    f"{label}_energies": model.energy,
+                    f"{label}_vectors": model.vectors,
+                    f"{label}_dipoles": model.dipoles,
+                    f"{label}_projected_lit": (abs(model.amplitudes(z)) ** 2).sum(1).T,
+                }
+            )
+        u = pair[0].vectors
+        result[prefix + "independent_metric"] = (
+            u.T @ result["refit_overlap"][:end, :end] @ u
+        )
+    return models
+
+
+def diagnostic_fit(
+    pool: NESPool, models: dict[str, Ritz], z: np.ndarray, result: dict
+) -> list[np.ndarray]:
+    """Return minimum-residual coefficients fitted on separate diagnostic samples."""
     opt = pool.fields.net.opt
-    v, w, _, _ = pool.draw(pool.opt.fit_samples)
-    v, w = v[:, 1:], w[:, 1:]
-    s, action = v.T @ v, v.T @ w
-    model = nes_projection(s, action, ns, opt.rank_tolerance)
-    logger.info("NES %s retained %d of %d columns", label, len(model.energy), len(s))
-    result.update(
-        {
-            f"{label}_overlap": s,
-            f"{label}_action": action,
-            f"{label}_relative_skew": linalg.norm(action - action.T)
-            / linalg.norm(action),
-            f"{label}_energies": model.energy,
-            f"{label}_vectors": model.vectors,
-            f"{label}_dipoles": model.dipoles,
-            f"{label}_projected_lit": (abs(model.amplitudes(z)) ** 2).sum(1).T,
-        }
-    )
-    return model
+    v, w, _, _x = pool.draw(opt.diagnostic_samples)
+    coefficients, ranks, fitted = [], [], []
+    for shift in z:
+        c, r, rho = minimum_residual(
+            v[:, 1:], w[:, 1:], list(models.values()), shift, opt.rank_tolerance
+        )
+        coefficients.append(c)
+        ranks.append(r)
+        fitted.append(rho)
+    result["diagnostic_fit_residual"] = np.stack(fitted, axis=1)
+    result["diagnostic_omega"] = z.real
+    result["diagnostic_ranks"] = np.asarray(ranks).T
+    outputs = []
+    for label, fit in zip(models, zip(*coefficients, strict=True), strict=True):
+        array = np.stack(fit)
+        result[f"{label}_diagnostic_coefficients"] = array
+        outputs.append(array)
+    return outputs
 
 
 def spin_diagnostics(
     model: Ritz, overlap: np.ndarray, spin: np.ndarray, defect: np.ndarray
 ) -> np.ndarray:
     u = model.vectors
-    metric = u.T @ overlap @ u
-    norm = np.diag(metric)
-    expectation = (u * (spin @ u)).sum(0) / norm
-    rms = np.sqrt(np.maximum(0, (u * (defect @ u)).sum(0) / norm))
+    m = len(u)
+    norm = (u * (overlap[:m, :m] @ u)).sum(0)
+    expectation = (u * (spin[:m, :m] @ u)).sum(0) / norm
+    rms = np.sqrt(np.maximum(0, (u * (defect[:m, :m] @ u)).sum(0) / norm))
     return np.stack((norm, expectation, rms))
 
 
@@ -69,6 +121,9 @@ def validate(
     }
     spin_stats: dict[str, list] = {name: [] for name in models}
     measurements, sources, ground_stats, ess = [], [], [], []
+    dz = np.asarray(pool.fields.net.opt.diagnostic_omega) + 1j * z[0].imag
+    diagnostic = diagnostic_fit(pool, models, dz, result) if len(dz) else []
+    diagnostic_values = []
     digest = hashlib.sha256()
     for group in range(opt.blind_groups):
         v, w, spin, x = pool.draw(opt.blind_samples)
@@ -99,6 +154,8 @@ def validate(
                 spin_diagnostics(model, blind.overlap, spin_matrix, defect)
             )
             measures.append(blind.measure(coefficients[name], z))
+        if diagnostic:
+            diagnostic_values.append([blind.measure(c, dz) for c in diagnostic])
         measurements.append(measures)
         logger.info("NES blind group %d/%d evaluated", group + 1, opt.blind_groups)
     for label, stats in spin_stats.items():
@@ -115,6 +172,15 @@ def validate(
         blind_importance_ess=np.asarray(ess),
         eval_pool_sha256=[digest.hexdigest()] * ns,
     )
+    if diagnostic:
+        measured = np.asarray(diagnostic_values)
+        result["diagnostic_norm_by_group"] = measured[:, :, 0]
+        result["diagnostic_residual_by_group"] = measured[:, :, 1]
+        result["diagnostic_norm"] = measured[:, :, 0].mean(0)
+        mass = np.asarray(sources)[:, None, None, :]
+        result["diagnostic_residual"] = np.sqrt(
+            (measured[:, :, 1] ** 2 * mass).sum(0) / mass.sum(0)
+        )
     data = np.asarray(measurements)
     result.update(
         response_statistics(
@@ -143,8 +209,31 @@ def run_nes(
         "NES physical ground energy %.9f Ha, raw roots %s", root.energy, root.energies
     )
     fields = NESFields(net, p, root, axes)
+    screening = {}
+    first = len(axes) + p["weight"].size
+    ends = (first,)
+    if cfg.nes.second_order_columns:
+        pilot = NESPool(fields, cfg.response, guide, rng, pilot=True)
+        screening = screen_derivatives(pilot)
+        selected = screening["second_indices"]
+        logger.info(
+            "NES selected %d of %d second derivatives, protected graph rank %d",
+            len(selected),
+            screening["second_candidate_count"],
+            screening["graph_protected_rank"],
+        )
+        if len(selected):
+            fields = NESFields(net, p, root, axes, selected)
+            ends += tuple(
+                dict.fromkeys(
+                    first + min(level, len(selected))
+                    for level in cfg.nes.second_order_columns
+                )
+            )
     pool = NESPool(fields, cfg.response, guide, rng)
     result = dict(
+        **screening,
+        stage_second_order_columns=np.repeat(np.asarray(ends) - first, 2),
         method="nes_vmc",
         electrons=net.spins,
         ground_step=len(history),
@@ -162,11 +251,6 @@ def run_nes(
         axis_indices=axes,
     )
     z = omega + 1j * cfg.eta
-    models = {
-        name: fit_response(pool, z, len(axes), name, result)
-        for name in ("fit", "refit")
-    }
-    u = models["fit"].vectors
-    result["independent_metric"] = u.T @ result["refit_overlap"] @ u
+    models = fit_response(pool, z, ends, result)
     validate(pool, models, z, result)
     return result

@@ -2,7 +2,7 @@
 
 ## Static NES-VMC and frozen orbital derivatives
 
-The He example trains five states directly from the nuclear geometry and
+The first-order He example trains five states directly from the nuclear geometry and
 evaluates 1,201 frequencies from 0.75 to 1.05 Ha at $\eta=0.003$ Ha.
 The following short run uses 1,024 joint walkers and 10,000 energy updates.
 
@@ -95,7 +95,94 @@ with np.load("runs/he_nes_pilot/lit_spectrum.npz") as spectrum:
     projected_lit = (abs(amplitudes) ** 2).sum(axis=0)
 ```
 
+### Second-order screening
+
+The ten-state He preset compares the same frozen network at several
+dimensions. A single-level trial can reuse an existing ten-state,
+single-determinant checkpoint.
+
+```bash
+jaqmc lit run --yml contrib/lit/examples/he/config/nes_second.yml \
+  lit.nes.checkpoint=runs/he_nes_second/nes_network.npz \
+  'lit.nes.second_order_columns=[512]' workflow.save_path=runs/he_nes_512
+```
+
+The checkpoint must match the molecule, spin populations and architecture.
+For a fresh calculation, omitting the checkpoint runs HF initialization
+and static optimization. The ten-state preset saves intermediate
+`nes_network_010000.npz` and `nes_network_020000.npz` snapshots at the
+updates listed in `lit.nes.save_steps` when they precede the final update.
+Each snapshot contains a frozen wavefunction and its training history.
+The final file is `nes_network.npz`.
+
+Each mixed amplitude derivative replaces **two distinct orbital rows**
+in the same state and determinant. Replacements in the same spin block
+act on the same determinant. Opposite-spin replacements act on separate
+factors. Repeating a row or crossing states or determinants gives zero.
+The enumeration uses one ordering of each pair and retains both feature
+indices, including the bias. There are $Kd\binom{N}{2}(M+1)^2$ candidates.
+With one electron per spin, a selected entry is simply
+
+$$
+b^{(2)}_{ak;\mu\nu}
+= (e^{ak\uparrow}_{11}\chi_{\mu 1})
+  (e^{ak\downarrow}_{11}\chi_{\nu 2}).
+$$
+
+Coordinate derivatives act on both factors, including their dependence
+on all electrons. Contracting the second feature index with the original
+row weights recovers the corresponding first derivative. This identity
+also holds at nodes. For ten-state He the bias-inclusive dictionary has
+1,300 first derivatives, 42,250 second derivatives and one $z$ source.
+
+The pilot density combines the ground, the source mean, the original
+state mean and the positive diffuse guide, with individual norm scales.
+On `lit.nes.pilot_samples` fresh configurations the implementation forms
+the column-normalized graph matrix $[V; W/E_*]$ with $E_*=1$ Ha, where
+$V$ and $W$ are the values and shifted Hamiltonian actions divided by the
+square root of the actual pilot density. Pivoted QR protects the source
+span and independent first-order directions. Each successive second
+derivative maximizes the remaining orthogonal length. Selection stops
+at the largest requested count or the `lit.nes.screen_tolerance` threshold.
+This step uses neither frequency nor width. The rectangular pilot matrix
+is generated in sample batches and cached for pivoting. For 8,192 samples
+the He cache takes about 5.7 GB in double precision before device copies
+and workspace. No square matrix of all 43,551 columns is allocated.
+
+The default ten-state prefixes are `[512, 1024, 2048]`. An empty list
+disables second derivatives. The largest selected set defines one new
+integration density shared by all prefixes. Both independent fits use
+the same selected columns. In each fit the first-order space is truncated
+first. Each new block is projected against the retained span, normalized
+and truncated separately. The smaller spaces are therefore nested even
+when overlap truncation removes directions. Each prefix gets one
+diagonalization per fit for the entire frequency grid.
+
+The archive records `second_indices` in pivot order, with zero-based state,
+determinant, row pair and feature pair as listed in `second_index_columns`.
+Rows are numbered across both spin blocks, spin up first. The last
+feature is the bias. `graph_pivot_residual` and `graph_protected_rank`
+describe the pilot selection. `stage_names` and `stage_second_order_columns`
+identify the paired stages, ordered by increasing prefix. The largest
+space keeps the `fit` and `refit` keys. The first-order and intermediate
+results use prefixes such as `first_fit` and `second_512_fit`. All fits
+of one sample pool share leading submatrices of its archived overlap
+and action matrices. Spectra, spin diagnostics and held-out residuals
+are available for every stage.
+
 ### Independent checks
+
+At each frequency in `lit.nes.diagnostic_omega`, an additional sample of
+`lit.nes.diagnostic_samples` configurations fits minimum-residual
+coefficients. For the retained Ritz vectors $U$, the solver minimizes
+$\|(W-zV)Uy - VJ\|$ by QR reduction and SVD with relative cutoff
+`lit.nes.rank_tolerance`. The in-sample estimate is saved as
+`diagnostic_fit_residual`. The same independent validation groups measure
+the resulting `diagnostic_residual` and `diagnostic_norm` for every stage,
+frequency and axis. This comparison isolates the effect of the coefficient
+solver within the retained space. The reported Galerkin spectrum and its
+acceptance check still use the original projected coefficients.
+
 
 For $A=H-E_0$, $z=\omega+i\eta$, fixed coefficients $c$ and raw fields
 $V=B/\sqrt{\Pi}$, $W=AB/\sqrt{\Pi}$, the independent check measures
