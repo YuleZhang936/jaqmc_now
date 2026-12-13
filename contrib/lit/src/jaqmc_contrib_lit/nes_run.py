@@ -20,6 +20,7 @@ from jaqmc_contrib_lit.nes_projection import (
     folded_projection,
     minimum_residual,
     nested_projections,
+    response_defect,
 )
 from jaqmc_contrib_lit.nes_sampling import NESFields, NESPool, infer_ground
 from jaqmc_contrib_lit.nes_screening import screen_derivatives
@@ -232,6 +233,23 @@ def validate(
         result["diagnostic_residual"] = np.sqrt(
             (measured[:, :, 1] ** 2 * mass).sum(0) / mass.sum(0)
         )
+    final = next(reversed(models.values()))
+    try:
+        result.update(
+            response_defect(
+                final,
+                z,
+                *(
+                    np.mean(
+                        [result[f"blind_{i}_{key}"] for i in range(opt.blind_groups)],
+                        axis=0,
+                    )
+                    for key in ("overlap", "action", "squared")
+                ),
+            )
+        )
+    except ValueError as exc:
+        logger.warning("NES residual decomposition unavailable: %s", exc)
     data = np.asarray(measurements)
     result.update(
         response_statistics(
@@ -257,6 +275,16 @@ def run_nes(
     p, history = frozen_parameters(net, seed, path)
     training_time = perf_counter() - start
     rng = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(1,)))
+    if cfg.nes.krylov_steps:
+        from jaqmc_contrib_lit.nes_krylov import run_krylov
+
+        result = run_krylov(net, p, cfg.response, axes, omega + 1j * cfg.eta, rng)
+        result.update(
+            training_history=history,
+            training_seconds=training_time,
+            ground_step=len(history),
+        )
+        return result
     guide = Guide(net.atoms, net.charges, net.ne, np.array([1.0, 4.0, 16.0]))
     root = infer_ground(net, p, cfg.response, guide, rng)
     logger.info(

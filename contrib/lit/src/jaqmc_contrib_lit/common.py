@@ -69,7 +69,12 @@ def response_statistics(
     final_stages: int = 2,
 ) -> dict:
     """Return per-stage validation statistics and the last model's blind spectrum."""
-    mass = sources[:, None, None, :]
+    # Independently refined grounds may have distinct source masses per fit.
+    if sources.ndim == 3:
+        mass = sources[:, :, None, :]
+        sources = sources[:, -1, :]
+    else:
+        mass = sources[:, None, None, :]
     residual2 = rho**2 * mass
     rel = np.sqrt(residual2.mean(0) / mass.mean(0))
     loo = np.sqrt((residual2.sum(0) - residual2) / (mass.sum(0) - mass))

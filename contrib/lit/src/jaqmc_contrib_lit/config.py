@@ -180,6 +180,13 @@ class NESConfig:
             single orbital replacements in every frozen NES state.
         radial_order: Polynomial degree of correlated opposite-spin replacements.
             With zero degree and no envelope scales the orbital derivatives apply.
+        krylov_steps: Number of block Krylov iterations in an orthonormal
+            molecular determinant basis. Zero selects the real-space method.
+        response_basis: Orbital basis for Krylov expansion, defaulting to hf_basis.
+        diffuse_layers: Additional even-tempered s and p shells per nucleus.
+        frozen_core: Number of doubly occupied orbitals held fixed in Krylov mode.
+        active_orbitals: Number of consecutive orbitals above the frozen core.
+            Zero includes all remaining orbitals.
         checkpoint: Frozen NES parameters for repeating the matrix integration.
         save_steps: Intermediate energy updates at which to save frozen networks.
         second_order_columns: Increasing prefix sizes of the graph-pivoted second
@@ -210,6 +217,11 @@ class NESConfig:
     folded_spectrum: bool = False
     envelope_scales: tuple[float, ...] = ()
     radial_order: int = Field(default=0, ge=0, le=8)
+    krylov_steps: int = Field(default=0, ge=0)
+    response_basis: str = ""
+    diffuse_layers: int = Field(default=0, ge=0)
+    frozen_core: int = Field(default=0, ge=0)
+    active_orbitals: int = Field(default=0, ge=0)
     checkpoint: str = ""
     save_steps: tuple[int, ...] = ()
     second_order_columns: tuple[int, ...] = ()
@@ -237,6 +249,7 @@ class NESConfig:
             len(self.system.atoms) != 1 or sum(self.system.electron_spins) != 2
         ):
             raise ValueError("Atomic Sobol integration requires a two-electron atom")
+        self._validate_orbitals()
         scales = self.envelope_scales
         if len(set(scales)) != len(scales) or any(not 0 < a < 1 for a in scales):
             raise ValueError(
@@ -254,6 +267,30 @@ class NESConfig:
             raise ValueError(
                 "Extended response replaces derivative screening and folding"
             )
+
+    def _validate_orbitals(self) -> None:
+        if self.krylov_steps:
+            if (
+                self.integration == "mcmc"
+                or self.extended_response
+                or self.folded_spectrum
+                or self.second_order_columns
+                or self.diagnostic_omega
+            ):
+                raise ValueError(
+                    "Krylov expansion requires Sobol sampling and a bare NES ensemble"
+                )
+            if self.frozen_core > min(
+                self.system.electron_spins
+            ) or 2 * self.frozen_core >= sum(self.system.electron_spins):
+                raise ValueError("The frozen core must leave active electrons")
+        elif (
+            self.response_basis
+            or self.frozen_core
+            or self.active_orbitals
+            or self.diffuse_layers
+        ):
+            raise ValueError("Orbital space settings require positive krylov_steps")
 
 
 @configurable_dataclass

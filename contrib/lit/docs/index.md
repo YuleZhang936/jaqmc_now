@@ -288,8 +288,8 @@ jaqmc lit run --yml contrib/lit/examples/closed_shell/nes_lih.yml \
   workflow.save_path=runs/lih_response
 ```
 
-The default empty `lit.nes.envelope_scales` and zero `lit.nes.radial_order`
-select the derivative basis. Enabling either extension retains the frozen
+With `lit.nes.krylov_steps=0`, the default empty `lit.nes.envelope_scales`
+and zero `lit.nes.radial_order` select the derivative basis. Enabling either extension retains the frozen
 states and replaces the uncontracted derivative basis. These examples
 leave `folded_spectrum` disabled and `second_order_columns` empty. Both
 extensions preserve the size of the trained ensemble.
@@ -363,6 +363,93 @@ sample sizes for several diffuse electrons. The archive reports
 `blind_importance_ess`, two independent fits, a pooled fit and the
 full equation residuals. The [molecular benchmark](https://github.com/YuleZhang936/jaqmc_now/tree/main/contrib/lit/examples/closed_shell/nes_molecules)
 compares the measured spectra with independent finite-basis calculations.
+
+#### Distinguishing a coefficient error from a missing response direction
+
+For the final real-space NES model the archive splits the independent
+equation residual using the pooled validation metric. The projector $P$
+is onto the **retained** Ritz space, including the dipole sources. The
+sampled action $T=V^\dagger W$ need not be symmetric. With $V$ the
+retained fields, $W=(H-E_0)V$, $S=V^\dagger V$ and $K=W^\dagger W$,
+
+$$
+F=K-T^\dagger S^{-1}T,\qquad
+\ell^2=\lambda_{\min}(F,S).
+$$
+
+For $X=Vc$, the squared relative residual is the sum of
+`in_space_residual` squared and `out_of_space_residual` squared. The
+latter is $c^\dagger F c/\|\Phi\|^2$. `minimum_action_leakage` is
+$\ell$ in Ha and `leakage_residual_floor` is
+$\ell\sqrt{L}/\|\Phi\|$ at each measured norm squared $L$.
+A floor above 0.01 excludes *every* coefficient choice at that norm in
+the sampled space. A small floor gives no assurance about a particular
+peak. These are finite-sample diagnostics. An unresolved metric or a
+missing source disables the split and leaves the direct residual intact.
+
+#### Molecular orbital Krylov control
+
+The following calculation reuses the frozen network and expands the
+dipole response with a separate orbital Hamiltonian. It can help isolate
+the effects of the orbital basis, the finite response space and the NES
+initialization.
+
+```bash
+base=contrib/lit/examples/closed_shell
+jaqmc lit run --yml "$base/nes_h2.yml" \
+  lit.nes.checkpoint="$base/nes_molecules/h2_network.npz" \
+  lit.nes.radial_order=0 'lit.nes.envelope_scales=[]' \
+  lit.nes.krylov_steps=260 lit.nes.response_basis=aug-cc-pvtz \
+  lit.nes.diffuse_layers=2 lit.response.fit_samples=131072 \
+  lit.response.blind_samples=65536 workflow.save_path=runs/h2_krylov
+python "$base/nes_molecules/krylov.py" runs/h2_krylov runs/h2_control.csv
+```
+
+The control uses two independent Sobol estimates of the overlaps of
+the frozen NES amplitudes with orthonormal spin determinants. The
+pooled fit averages the two overlap estimates. In each fit a single
+Davidson ground refinement starts from the lowest projected NES
+combination. The centered dipoles of this refined ground generate
+one block Krylov space for all requested axes,
+
+$$
+\mathcal K_m=\mathrm{span}\{\Phi,A\Phi,\ldots,A^{m-1}\Phi\},
+\qquad A=H_{\mathrm{orb}}-E_{0,\mathrm{orb}} .
+$$
+
+Here $m$ is `lit.nes.krylov_steps`. Each new block is orthogonalized
+against all preceding blocks. The independent projected NES response
+directions augment this span after removal of the ground component.
+The grid and half-width enter only when evaluating the resulting poles
+and checking the residual. For the underlying Lanczos formulation of
+the LIT see [Marchisio et al.](https://arxiv.org/abs/nucl-th/0202009).
+
+`response_basis` defaults to `hf_basis`. Each optional `diffuse_layers`
+step divides the smallest existing s and p primitive exponents by three
+and adds uncontracted shells on every nucleus. `frozen_core` fixes that
+many lowest orbitals as doubly occupied. `active_orbitals` selects the
+next orbitals, with zero selecting all remaining ones. The algorithm
+uses a common spatial orbital basis and fixed spin populations. It does
+not enforce a total spin or spatial irrep during orbital refinement.
+The PySCF determinant indexing here supports up to 63 active orbitals.
+For $a$ active orbitals and $n_\uparrow,n_\downarrow$ active electrons
+the dimension is $\binom{a}{n_\uparrow}\binom{a}{n_\downarrow}$.
+Above 4,096 determinants, direct Hamiltonian contractions save dense
+matrix storage. The projected states, Krylov vectors and quadrature
+batches still scale with determinant count. Larger molecules can
+require a restricted active space. Its convergence needs a separate check.
+
+`pooled_projected_lit` and `pooled_finite_residual` use this orbital
+Hamiltonian. Each blind group independently evaluates the determinants
+and their all-electron Laplacians at electron coordinates, including
+the frozen core. `equation_relative_residual` uses the physical Coulomb
+potential and the full centered position source. `norm_lit` is the
+blind norm estimate. `stage_ground_validation` gives the energy shift,
+second moment about the fitted energy and ground effective sample size.
+Only the real-space measurements enter the usual acceptance criteria.
+The control script repeats the orbital calculation from a Hartree–Fock
+determinant with no NES augmentation. Agreement with this control limits
+what can be attributed to the network.
 
 ### Shared radial response for two-electron atoms
 

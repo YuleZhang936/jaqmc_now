@@ -197,3 +197,49 @@ class ValidationFields:
             residual[idx] = (abs(diff) ** 2).sum(0)
         mass = np.diag(self.overlap)[:axes]
         return norm.reshape(n, axes), np.sqrt(residual.reshape(n, axes) / mass)
+
+
+def response_defect(
+    model: Ritz,
+    z: np.ndarray,
+    overlap: np.ndarray,
+    action: np.ndarray,
+    squared: np.ndarray,
+) -> dict:
+    """Separate the sampled residual inside and outside the retained NES space.
+
+    Returns:
+        Relative residual components, the smallest action leakage in Hartree,
+        and its necessary residual floor at each measured response norm.
+
+    Raises:
+        ValueError: The validation metric loses rank or omits a dipole source.
+    """
+    u = model.vectors
+    ns = model.dipoles.shape[1]
+    s = u.T @ overlap @ u
+    t = u.T @ action @ u
+    k = u.T @ squared @ u
+    mass = np.diag(overlap)[:ns]
+    eigen, rotation = linalg.eigh((s + s.T) / 2)
+    if eigen[0] <= len(s) * np.finfo(float).eps * eigen[-1] or np.any(mass <= 0):
+        raise ValueError("Unresolved validation metric for the retained response")
+    # In validation coordinates T need not be symmetric. The action escaping
+    # the retained space is the Schur complement K - T^T S^{-1} T.
+    q = rotation / np.sqrt(eigen)
+    h = q.T @ t @ q
+    leak = q.T @ k @ q - h.T @ h
+    leak = (leak + leak.T) / 2
+    d = q.T @ (u.T @ overlap[:, :ns])
+    if not np.allclose((d * d).sum(0), mass, rtol=1e-7, atol=0):
+        raise ValueError("The response space must contain the sources")
+    c = (np.sqrt(eigen)[:, None] * rotation.T) @ model.amplitudes(z)
+    inside = h @ c - z[:, None, None] * c - d
+    leakage = np.sqrt(max(0.0, float(linalg.eigvalsh(leak, subset_by_index=[0, 0])[0])))
+    outside2 = (c.conj() * (leak @ c)).sum(1).real
+    return dict(
+        minimum_action_leakage=leakage,
+        leakage_residual_floor=(leakage * linalg.norm(c, axis=1) / np.sqrt(mass)).T,
+        in_space_residual=(linalg.norm(inside, axis=1) / np.sqrt(mass)).T,
+        out_of_space_residual=np.sqrt(np.maximum(0.0, outside2) / mass).T,
+    )

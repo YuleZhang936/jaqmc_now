@@ -52,7 +52,114 @@ residual at the first maximum is about 164 as a ratio. This pilot
 checks the multielectron implementation and fails the accuracy test.
 Higher peaks are unreliable.
 
-## Reproduction
+## What limits the accuracy?
+
+The [real-space audit](defect.py) reuses the original pooled coefficients
+and the mean validation Gram matrices for [He](defect_he.npz),
+[H₂](defect_h2.npz) and [LiH](defect_lih.npz). All residuals in this
+section are dimensionless ratios. The target is 0.01. The in-space and
+out-of-space components add in quadrature. The last two columns allow
+arbitrary complex coefficients in the retained space **on the same
+validation samples**. This gives a retrospective lower bound on the
+sampled residual. The resulting norm can collapse.
+
+| System, peak | Frequency (Ha) | Inside | Outside | Minimum residual | Norm squared at minimum |
+|---|---:|---:|---:|---:|---:|
+| He 1 | 0.77975 | 0.01802 | 0.35954 | 0.19837 | 13,584.68 |
+| He 2 | 0.84850 | 0.00746 | 0.17067 | 0.06414 | 4,279.55 |
+| H₂ 1 | 0.46800 | 0.16929 | 4.11238 | 0.72815 | 340.02 |
+| H₂ 2 | 0.54500 | 0.11937 | 2.00773 | 0.34288 | 276.12 |
+| LiH 1 | 0.14600 | 12.84931 | 163.93549 | 0.93831 | 0.27 |
+| LiH 2 | 0.24100 | 3.42094 | 51.44630 | 0.95507 | 0.16 |
+
+The smallest sampled action leakage is 1.15e-6 Ha for He, 1.53e-4 Ha
+for H₂ and 0.686 Ha for LiH. The corresponding lower bounds at the
+original H₂ peak heights are 0.03789 and 0.01542. A small minimum over
+all directions, as in He, can coexist with large actual leakage from a
+bright line. The audit uses the retained Ritz space of each solver.
+Floating-point cancellation in differences of Gram matrices limits the
+accuracy of very small leakage estimates.
+
+```bash
+data=contrib/lit/examples/closed_shell/nes_molecules
+for name in he h2 lih; do
+  python "$data/defect.py" "$data/defect_$name.npz"
+done
+```
+
+Passing `--source runs/nes_h2/lit_spectrum.npz` regenerates the archive
+for that run. The archived quantities contain the validation sample
+digest, spectra, validation moments and retained model.
+
+## Testing an orbital Krylov expansion
+
+This separate control refines one orbital ground state from the projected
+ten-state NES ensemble. It generates the response from the centered
+dipole sources and 260 block Krylov steps. Each fit projects the same
+network on 131,072 configurations. Five further groups of 65,536
+configurations evaluate the all-electron equation with the pooled
+coefficients. All calculations use the original grids and half-width.
+The table gives the first two local maxima with prominence above 100.
+The estimates after ± only measure variation between validation groups.
+
+| System, peak | Frequency (Ha) | Orbital norm squared | Blind norm squared | Full residual |
+|---|---:|---:|---:|---:|
+| [He](krylov_result_he.csv) 1 | 0.77900 | 19,673.01 | 19,672.14 ± 0.91 | 81.20 |
+| He 2 | 0.84775 | 4,885.45 | 4,896.74 ± 9.46 | 33.57 |
+| [H₂](krylov_result_h2.csv) 1 | 0.46775 | 107,244.77 | 107,172.28 ± 135.85 | 84.78 |
+| H₂ 2 | 0.54450 | 18,258.53 | 18,290.14 ± 42.91 | 29.92 |
+| [LiH, frozen core](krylov_result_lih.csv) 1 | 0.13100 | 102,588.87 | 101,764.06 ± 998.81 | 294.91 |
+| LiH, frozen core 2 | 0.21500 | 17,819.74 | 17,912.24 ± 69.90 | 138.36 |
+| [LiH, four active electrons](krylov_result_all.csv) 1 | 0.15300 | 66,943.18 | 65,690.49 ± 668.35 | 219.01 |
+| LiH, four active electrons 2 | 0.23000 | 5,038.85 | 5,069.84 ± 13.45 | 78.45 |
+
+The largest residual within the chosen determinant spaces is below
+1e-8 for the pooled calculations. The full residual rejects every run.
+Tight convergence of the linear solve still leaves the orbital basis,
+active space, ground and dipole projection errors. The large change
+between the two LiH spaces makes prediction of higher lines unreliable.
+The two LiH calculations differ in both active orbitals and core
+treatment, so they do not isolate the effect of freezing the core.
+
+[Removing the NES input](krylov.py) starts the orbital ground solve from
+a Hartree–Fock determinant and drops the projected NES response columns.
+The maximum relative change in the orbital spectrum is 7.65e-8 for He,
+4.17e-6 for H₂, 4.90e-8 for frozen-core LiH and 8.80e-8 for LiH with
+four active electrons, rounded up. The orbital
+solver accounts for the peak recovery. These results provide no
+evidence that the ten low states alone predict the higher peaks.
+
+### Reproducing the Krylov control
+
+```bash
+base=contrib/lit/examples/closed_shell
+data="$base/nes_molecules"
+run_orbital_control() {
+  label=$1
+  preset=$2
+  checkpoint=$3
+  shift 3
+  jaqmc lit run --yml "$preset" lit.nes.checkpoint="$checkpoint" \
+    lit.nes.radial_order=0 'lit.nes.envelope_scales=[]' \
+    lit.nes.krylov_steps=260 lit.response.fit_samples=131072 \
+    lit.response.blind_samples=65536 lit.response.blind_groups=5 \
+    workflow.save_path="runs/result_$label" "$@"
+  python "$data/krylov.py" "runs/result_$label" "runs/krylov_result_$label.csv"
+}
+run_orbital_control he contrib/lit/examples/he/config/nes_radial.yml \
+  "$base/nes_he/nes_network.npz" lit.nes.response_basis=aug-cc-pvqz lit.nes.diffuse_layers=4
+run_orbital_control h2 "$base/nes_h2.yml" "$data/h2_network.npz" \
+  lit.nes.response_basis=aug-cc-pvtz lit.nes.diffuse_layers=2
+run_orbital_control lih "$base/nes_lih.yml" "$data/lih_network.npz" \
+  lit.nes.response_basis=aug-cc-pvdz lit.nes.diffuse_layers=2 lit.nes.frozen_core=1
+run_orbital_control all "$base/nes_lih.yml" "$data/lih_network.npz" \
+  lit.nes.response_basis=aug-cc-pvdz lit.nes.active_orbitals=8
+```
+
+The basis and diffuse layer counts are exploratory settings. Neither
+peak positions nor reference intensities are inputs to the expansion.
+
+## Reproduction of the real-space runs
 
 The commands run from the repository root with the LIT environment active.
 Omitting the checkpoint override trains the ensemble. The [H₂](../nes_h2.yml)

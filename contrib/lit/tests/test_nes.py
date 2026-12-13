@@ -16,6 +16,7 @@ from jaqmc_contrib_lit.nes_projection import (
     minimum_residual,
     nes_projection,
     nested_projections,
+    response_defect,
 )
 from jaqmc_contrib_lit.nes_sampling import (
     GroundRoot,
@@ -26,6 +27,7 @@ from jaqmc_contrib_lit.nes_sampling import (
 )
 from jaqmc_contrib_lit.nes_screening import graph_pivots
 from jaqmc_contrib_lit.nes_training import ordered_occupations
+from jaqmc_contrib_lit.orbital import Ritz
 from jaqmc_contrib_lit.sampling import Guide
 
 from jaqmc.app.molecule.config import AtomConfig, MoleculeConfig
@@ -591,3 +593,39 @@ def test_projected_multicenter_response_inverts_about_molecular_center() -> None
             np.testing.assert_allclose(a[0, 0], a[1, 0], atol=1e-12)
             np.testing.assert_allclose(a[0, 1:], -a[1, 1:], atol=1e-12)
             assert np.isfinite(a).all()
+
+
+def test_residual_split_in_the_retained_validation_metric() -> None:
+    rng = np.random.default_rng(312)
+    v, w = rng.normal(size=(2, 90, 7))
+    # The source columns span the first two directions before mixing.
+    u = np.zeros((7, 5))
+    u[:2, :2] = np.eye(2)
+    u[:, 2:] = rng.normal(size=(7, 3))
+    u = u @ rng.normal(size=(5, 5))
+    model = Ritz(np.linspace(0.2, 0.9, 5), u, rng.normal(size=(5, 2)))
+    z = np.array([0.28 + 0.01j, 0.73 + 0.01j])
+    diagnostic = response_defect(model, z, v.T @ v, v.T @ w, w.T @ w)
+    basis, tri = np.linalg.qr(v @ u)
+    c = u @ model.amplitudes(z)
+    r = w @ c - z[:, None, None] * (v @ c) - v[:, :2]
+    inside = basis @ (basis.T @ r)
+    mass = np.linalg.norm(v[:, :2], axis=0)
+    for key, diff in (
+        ("in_space_residual", inside),
+        ("out_of_space_residual", r - inside),
+    ):
+        np.testing.assert_allclose(
+            diagnostic[key], (np.linalg.norm(diff, axis=1) / mass).T
+        )
+    outside = (w @ u - basis @ (basis.T @ w @ u)) @ np.linalg.inv(tri)
+    floor = np.linalg.svd(outside, compute_uv=False)[-1]
+    np.testing.assert_allclose(diagnostic["minimum_action_leakage"], floor)
+    assert np.all(
+        diagnostic["leakage_residual_floor"]
+        <= diagnostic["out_of_space_residual"] + 1e-10
+    )
+    with pytest.raises(ValueError, match="contain the sources"):
+        response_defect(
+            Ritz(model.energy, u[::-1], model.dipoles), z, v.T @ v, v.T @ w, w.T @ w
+        )
