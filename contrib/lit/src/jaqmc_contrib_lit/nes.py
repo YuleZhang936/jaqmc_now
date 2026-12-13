@@ -11,6 +11,7 @@ import numpy as np
 
 from jaqmc.wavefunction.input.atomic import MoleculeFeatures
 from jaqmc_contrib_lit.config import NESConfig
+from jaqmc_contrib_lit.nes_packets import PacketNetwork
 from jaqmc_contrib_lit.nes_radial import RadialComplement, last_row_cofactors
 from jaqmc_contrib_lit.network import CoulombHamiltonian, determinant
 
@@ -18,7 +19,7 @@ from jaqmc_contrib_lit.network import CoulombHamiltonian, determinant
 class NESNetwork(CoulombHamiltonian):
     """A shared trunk and independent spin-block orbitals for each state."""
 
-    def __init__(self, opt: NESConfig) -> None:
+    def __init__(self, opt: NESConfig, *, seed: int = 0) -> None:
         atoms = opt.system.atoms
         spins = opt.system.electron_spins
         if (
@@ -34,11 +35,15 @@ class NESNetwork(CoulombHamiltonian):
         )
         self.opt = opt
         self.center = jnp.average(self.atoms, axis=0, weights=self.charges)
-        self.radial = (
+        self.radial: RadialComplement | PacketNetwork | None = (
             RadialComplement(self.atoms, self.charges, self.spins, opt.radial_order)
             if opt.radial_order
             else None
         )
+        if opt.packet_width:
+            self.radial = PacketNetwork(
+                self.atoms, self.charges, spins, opt.packet_width, seed
+            )
         self.features = MoleculeFeatures()
         self.channels = [slice(0, spins[0]), slice(spins[0], self.ne)]
         self.channels = [s for s in self.channels if s.stop > s.start]
@@ -181,10 +186,13 @@ class NESNetwork(CoulombHamiltonian):
         return psi, jnp.concatenate((first, extra))
 
     def spectator_minors(self, p: dict, x: jax.Array) -> jax.Array:
-        """Return opposite-spin cofactors of the reference NES determinant."""
-        if self.spins == (1, 1):
+        """Return signed cofactors for the active spin blocks of the NES reference."""
+        if max(self.spins) == 1:
             return jnp.ones(1, dtype=x.dtype)
-        up, down = self.orbitals(p, x)
+        blocks = self.orbitals(p, x)
+        if len(blocks) == 1:
+            return last_row_cofactors(blocks[0][0, 0])
+        up, down = blocks
         return jnp.outer(
             last_row_cofactors(up[0, 0]), last_row_cofactors(down[0, 0])
         ).ravel()

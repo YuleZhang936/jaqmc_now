@@ -1,5 +1,12 @@
 # Molecular LIT
 
+## Neural response from ten NES states
+
+The [paired initialization experiment](examples/closed_shell/nes_packets/README.md)
+compares different HF seeds with the same real-space response training.
+The [method guide](docs/index.md#training-a-neural-dipole-response-across-a-band)
+derives the dipole optimization and describes its independent verification.
+
 ## Broadband CISD spectra
 
 The [molecular benchmark](examples/cisd/README.md) computes a full frequency

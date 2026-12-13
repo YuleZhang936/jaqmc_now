@@ -401,6 +401,109 @@ Powers of two preserve Sobol balance. Markov-chain settings and
 `tail_weight` only affect the default `mcmc` integration. Static training
 uses the same determinant ensemble in both cases.
 
+### Training a neural dipole response across a band
+
+The He comparison starts from two ten-state NES checkpoints. Only the
+initial HF regression targets differed between their training runs.
+
+```bash
+data=contrib/lit/examples/closed_shell/nes_packets
+for label in dz tz; do
+  jaqmc lit run --yml contrib/lit/examples/he/config/nes_packets.yml \
+    lit.nes.checkpoint="$data/checkpoints/$label.npz" \
+    workflow.save_path="runs/packets/${label}_trained"
+done
+python "$data/audit.py"
+```
+
+The audit checks the archived spectra. Fresh runs can be collected with
+the instructions in {ghsrc}`contrib/lit/examples/closed_shell/nes_packets`.
+Omitting the checkpoint trains from geometry. In this mode
+`lit.nes.hf_basis` supplies the initial orbital regression only.
+All later energies, actions and transition moments use electronic
+configurations and coordinate derivatives. The response calculation has
+no orbital basis cutoff. Initialization can still influence finite
+training, so basis sensitivity and spectral accuracy need separate tests.
+
+#### Why change the objective after NES training?
+
+For trial columns $B$, the static determinant ensemble minimizes
+$\operatorname{Tr}[(B^\dagger B)^{-1}B^\dagger HB]$. This targets the
+lowest subspace and is invariant under nonsingular rotations of its
+columns. Mixing a retained eigenstate $i$ with an omitted orthogonal
+eigenstate $j$ by angle $t$ costs $(E_j-E_i)\sin^2 t$. Small gaps
+therefore weaken the penalty. A rotation inside the retained space costs
+nothing and leaves the exact projected spectrum unchanged. The trace
+provides little information about a dipole transition into an omitted
+state. Continuum wave packets can be targeted directly at positive
+broadening.
+
+Write $A=H-E_0$, $Q_s=(A-s)^2+\eta^2$ and let $\Phi$ be the centered
+dipole source. The correction-vector functional of
+[Jeckelmann (2002)](https://doi.org/10.1103/PhysRevB.66.045114) gives
+
+$$
+L(s,\eta)=\max_u\left[2\operatorname{Re}\langle\Phi,u\rangle
+       -\|(A-s)u\|^2-\eta^2\|u\|^2\right].
+$$
+
+The unique optimizer is $Q_s^{-1}\Phi$. Its error in the $Q_s$ norm
+squared equals the loss in objective value. Equivalently a rank-one
+generalized eigenproblem selects the lowest quotient
+$\langle u,Q_su\rangle/|\langle\Phi,u\rangle|^2$. This suppresses
+directions with vanishing dipole strength. It also gives a
+square-integrable target inside the continuum.
+
+For weighted network columns $V$ and their physical actions $W=AV$,
+the optimal readout is $c_s=G_s^{-1}b$ with
+
+$$
+G_s=(W-sV)^\dagger(W-sV)+\eta^2 V^\dagger V,
+\qquad b=V^\dagger\Phi.
+$$
+
+Each Adam update minimizes the negative mean log of
+$b^\dagger c_s/\|\Phi\|^2$ over `packet_shifts` uniformly spaced
+locations and requested polarizations. The gradient holds the optimal
+coefficients fixed in the quadratic functional. A diagonal regularizer
+scaled by `rank_tolerance` stabilizes the solve. The full action includes
+components outside the learned space. Only exact integration gives a
+variational lower bound, and the value optimized during training is
+distinct from the independently measured final LIT.
+
+#### Neural representation and verification
+
+Positive `lit.nes.packet_width` enables a sine layer on electron distances,
+the charge-weighted mean and variance of distances to the nuclei, and
+opposite-spin pair distances. Positive exponential gates localize each
+unit. One third of the layer starts with diffuse decays. The scalar
+features of the compact part augment the selected ground root with a
+variational readout. Multiplying by charge-centered electron coordinates
+gives the vector features for the response. Signed minors of the frozen
+reference determinant enforce like-spin antisymmetry. Fully polarized
+systems use single replacements. In a two-electron singlet both minors
+are unity. Spin purity needs separate verification for larger systems.
+
+The response hidden parameters train on `pilot_samples` independent
+Sobol configurations with a cosine learning-rate schedule starting at
+`packet_rate`. Setting `packet_steps=0` freezes the initial features.
+The archive stores their initial parameters as `packet_initial`, trained
+parameters as `radial_odd`, ground features as `radial_even`, and the
+training shifts and losses as `packet_omega` and `packet_loss`.
+The optimizer retains one shared network for all frequencies. Its
+training cost for $P$ features, $B$ pilot samples, and $J$ shifts is
+$O(BP^2+JP^3)$ per step in addition to neural field evaluation and
+differentiation. Convergence at a fixed accuracy is empirical.
+
+This mode uses `molecular_sobol` or `atomic_sobol`, with
+`radial_order=0`, `krylov_steps=0`, empty `envelope_scales` and
+`second_order_columns`, and folding disabled. After optimization the
+existing real-space workflow performs two independent fits, a pooled
+fit, and fresh validation. The pooled blind norm and full residual are
+the primary outputs. The example also explores rational continuation
+of the pooled poles as a separate scalar diagnostic. That estimate
+has no independently validated solution of the driven equation.
+
 ### Molecular response from frozen states
 
 The two examples start from the nuclear geometry and train ten NES states.
@@ -417,7 +520,7 @@ jaqmc lit run --yml contrib/lit/examples/closed_shell/nes_lih.yml \
 ```
 
 With `lit.nes.krylov_steps=0`, the default empty `lit.nes.envelope_scales`
-and zero `lit.nes.radial_order` select the derivative basis. Enabling either extension retains the frozen
+and zero `lit.nes.radial_order` and `lit.nes.packet_width` select the derivative basis. Enabling either extension retains the frozen
 states and replaces the uncontracted derivative basis. These examples
 leave `folded_spectrum` disabled and `second_order_columns` empty. Both
 extensions preserve the size of the trained ensemble.

@@ -14,7 +14,7 @@ from scipy.stats import qmc
 
 from jaqmc_contrib_lit.config import ResponseConfig
 from jaqmc_contrib_lit.nes import NESNetwork
-from jaqmc_contrib_lit.nes_projection import nes_projection
+from jaqmc_contrib_lit.nes_projection import action_ordered_projection, nes_projection
 from jaqmc_contrib_lit.nes_training import initial_positions
 from jaqmc_contrib_lit.sampling import (
     Chains,
@@ -210,6 +210,11 @@ def infer_ground(
             1,
             net.opt.rank_tolerance,
         )
+        if net.opt.packet_width:
+            defect = (w - root.energy * v) @ transform
+            refined = action_ordered_projection(
+                refined, transform.T @ action @ transform, defect.T @ defect
+            )
         root.initial_energy = root.energy
         root.energy = refined.energy[0]
         root.radial_coefficients = refined.vectors[:, 0]

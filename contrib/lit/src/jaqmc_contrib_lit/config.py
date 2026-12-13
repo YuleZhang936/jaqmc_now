@@ -179,7 +179,13 @@ class NESConfig:
         envelope_scales: Distinct positive decay multipliers below one for
             single orbital replacements in every frozen NES state.
         radial_order: Polynomial degree of correlated opposite-spin replacements.
-            With zero degree and no envelope scales the orbital derivatives apply.
+            With no extensions the orbital derivatives apply.
+        packet_width: Width of the optional real-space sine network. Its
+            readouts augment the ground and the dipole-active NES space.
+        packet_steps: Adam updates of the response hidden parameters on a
+            separate integration pool. Zero freezes the initial features.
+        packet_rate: Initial learning rate for these updates.
+        packet_shifts: Uniform training shifts over the requested band.
         krylov_steps: Number of block Krylov iterations in an orthonormal
             molecular determinant basis. Zero selects the real-space method.
         response_basis: Orbital basis for Krylov expansion, defaulting to hf_basis.
@@ -217,6 +223,10 @@ class NESConfig:
     folded_spectrum: bool = False
     envelope_scales: tuple[float, ...] = ()
     radial_order: int = Field(default=0, ge=0, le=8)
+    packet_width: int = Field(default=0, ge=0)
+    packet_steps: int = Field(default=0, ge=0)
+    packet_rate: float = Field(default=0.002, gt=0, allow_inf_nan=False)
+    packet_shifts: int = Field(default=16, ge=2)
     krylov_steps: int = Field(default=0, ge=0)
     response_basis: str = ""
     diffuse_layers: int = Field(default=0, ge=0)
@@ -232,7 +242,7 @@ class NESConfig:
 
     @property
     def extended_response(self) -> bool:
-        return bool(self.envelope_scales or self.radial_order)
+        return bool(self.envelope_scales or self.radial_order or self.packet_width)
 
     def __post_init__(self) -> None:
         if self.projection != "none" and self.system.electron_spins != (1, 1):
@@ -250,6 +260,7 @@ class NESConfig:
         ):
             raise ValueError("Atomic Sobol integration requires a two-electron atom")
         self._validate_orbitals()
+        self._validate_packets()
         scales = self.envelope_scales
         if len(set(scales)) != len(scales) or any(not 0 < a < 1 for a in scales):
             raise ValueError(
@@ -267,6 +278,16 @@ class NESConfig:
             raise ValueError(
                 "Extended response replaces derivative screening and folding"
             )
+
+    def _validate_packets(self) -> None:
+        if self.packet_steps and not self.packet_width:
+            raise ValueError("Packet optimization requires a positive packet_width")
+        if 0 < self.packet_width < 3:
+            raise ValueError("At least three packet neurons are required")
+        if self.packet_width and (
+            self.integration == "mcmc" or self.radial_order or self.envelope_scales
+        ):
+            raise ValueError("Packet training requires Sobol integration alone")
 
     def _validate_orbitals(self) -> None:
         if self.krylov_steps:

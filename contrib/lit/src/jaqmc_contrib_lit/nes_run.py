@@ -14,6 +14,7 @@ from upath import UPath
 from jaqmc_contrib_lit.common import response_statistics
 from jaqmc_contrib_lit.config import LITConfig
 from jaqmc_contrib_lit.nes import NESNetwork
+from jaqmc_contrib_lit.nes_packet_training import train_packets
 from jaqmc_contrib_lit.nes_projection import (
     ValidationFields,
     action_ordered_projection,
@@ -268,7 +269,7 @@ def validate(
 def run_nes(
     cfg: LITConfig, omega: np.ndarray, axes: tuple[int, ...], seed: int, path: UPath
 ) -> dict:
-    net = NESNetwork(cfg.nes)
+    net = NESNetwork(cfg.nes, seed=seed)
     if cfg.nes.folded_spectrum and len(omega) < 2:
         raise ValueError("Folded spectrum requires a nonzero frequency interval")
     start = perf_counter()
@@ -292,6 +293,11 @@ def run_nes(
     )
     fields = NESFields(net, p, root, axes)
     screening: dict = {}
+    z = omega + 1j * cfg.eta
+    if cfg.nes.packet_width:
+        pilot_rng = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(2,)))
+        screening.update(train_packets(fields, z, pilot_rng, cfg.response.batch_size))
+        fields = NESFields(net, p, root, axes)
     first = len(axes) + p["weight"].size
     if cfg.nes.extended_response:
         first = len(axes) + cfg.nes.states * (1 + len(cfg.nes.envelope_scales))
@@ -346,7 +352,6 @@ def run_nes(
         rank_tolerance=cfg.nes.rank_tolerance,
         axis_indices=axes,
     )
-    z = omega + 1j * cfg.eta
     models = fit_response(pool, z, ends, result)
     validate(pool, models, z, result)
     return result
