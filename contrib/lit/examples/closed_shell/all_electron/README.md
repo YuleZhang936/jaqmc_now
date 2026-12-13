@@ -1,5 +1,10 @@
 # Dipole spectra with a residual ion
 
+The [trained correlation study](product.md) reuses coordinate derivatives
+of frozen neural functions to fit nonlinear corrections. It compares
+length and velocity dipoles, independently remeasures the Be energy
+zero and tests the complete driven equation on Be and LiH.
+
 The [joint source and response study](joint.md) rebuilds the driven
 equation with a corrected neutral, grows the response with FermiNet
 hidden-layer derivatives and tests a shared solver across the band.

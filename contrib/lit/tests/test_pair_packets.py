@@ -154,13 +154,19 @@ def test_contact_slopes_of_the_pair_layer(pair: bool) -> None:
         np.testing.assert_allclose(slope, (0.5 if pair else -2.0) * value, atol=1e-8)
 
 
-@pytest.mark.parametrize("contacts", [False, True])
-def test_marginal_density_of_pair_sampling(contacts: bool) -> None:
+@pytest.mark.parametrize(("contacts", "mix"), [(False, 0.0), (True, 0.0), (True, 0.25)])
+def test_marginal_density_of_pair_sampling(contacts: bool, mix: float) -> None:
     atoms = np.array([[0.0, 0.0, -1.5], [0.0, 0.0, 1.5]])
     charges = np.array([3.0, 1.0])
     net = CoulombHamiltonian((2, 2), jnp.asarray(atoms), jnp.asarray(charges))
     points, logq = molecular_sobol(
-        net, np.random.default_rng(4), 8192, branches=3, paired=True, contacts=contacts
+        net,
+        np.random.default_rng(4),
+        8192,
+        branches=3,
+        paired=True,
+        contacts=contacts,
+        spectator_mix=mix,
     )
     d = np.linalg.norm(points[:, :, None] - atoms, axis=-1)
 
@@ -169,6 +175,7 @@ def test_marginal_density_of_pair_sampling(contacts: bool) -> None:
 
     core = density(2 * charges) @ (charges**2 / (charges @ charges))
     partner = density(1.5).mean(-1)
+    core = (1 - mix) * core + mix * partner
     expected = np.zeros(len(d))
     marginal = np.zeros_like(core)
     for i in range(4):
@@ -199,6 +206,7 @@ def test_marginal_density_of_pair_sampling(contacts: bool) -> None:
     np.testing.assert_allclose(logq, np.log(proposal), atol=1e-11)
     # The analytic second moment of a 3D exponential is 12/rate**2.
     core_r2 = (charges**2) @ (12 / (2 * charges) ** 2 + 2.25) / (charges @ charges)
+    core_r2 = (1 - mix) * core_r2 + mix * (12 / 1.5**2 + 2.25)
     total = 2 * core_r2 + (12 / 1.5**2 + 2.25) + (12 * np.mean([0.25, 1.0, 4.0]) + 2.25)
     np.testing.assert_allclose(
         ((points**2).sum((1, 2)) * expected / proposal).mean(), total, rtol=0.03

@@ -359,6 +359,29 @@ numerical error in the sampled linear system. The separate full
 equation residual includes the Hamiltonian action outside the chosen
 space. Both seeds retain large out-of-space errors at the first peak.
 
+### Training correlations on cached fields
+
+The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/product.md`
+experiment trains neural correlations on the neutral function and
+two imaginary response components. The first command verifies the
+stored predictions and the second repeats the measurements and fits.
+
+```bash
+d=contrib/lit/examples/closed_shell/all_electron
+python "$d/audit_product.py"
+bash "$d/reproduce_product.sh" runs/product_replay
+```
+
+The product rule combines signed wavefunctions, coordinate gradients
+and actions with derivatives of the trainable layer. Two residual
+updates select 16 new real directions. Each low pole receives a
+least-squares correction from the high subspace before the final
+low-energy diagonalization. Broader integration samples cover several
+diffuse electrons simultaneously. Independent checks include the
+energy zero, length and velocity dipoles, full equation residuals
+and the relative spectral discrepancy on a common LiH grid. Both
+seeds improve the residuals while missing the accuracy targets.
+
 ### Correlated exponential envelopes and atomic validation
 
 ```bash

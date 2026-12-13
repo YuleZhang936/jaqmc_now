@@ -172,3 +172,39 @@ def project_low_band(model: Ritz, action: np.ndarray, cutoff: float) -> Ritz:
     d = np.vstack((rotation.T @ model.dipoles[:split], model.dipoles[split:]))
     order = np.argsort(all_energy)
     return Ritz(all_energy[order], u[:, order], d[order])
+
+
+def dress_low_band(model: Ritz, forms: ResponseForms, cutoff: float) -> Ritz:
+    """Reduce the action defect of each low mode using the high complement.
+
+    Each real correction minimizes the squared shifted action at unit
+    amplitude of one low mode and zero amplitude of the other low modes.
+    An orthogonal change of basis keeps the full trial span. Only the
+    corrected low block receives a new Rayleigh-Ritz solve. The original
+    high energies serve only to identify the complement for constrained
+    least squares. They are not poles of the rotated high block.
+
+    Returns:
+        An ordered Ritz system with unchanged projected source function.
+    """
+    n = int(np.searchsorted(model.energy, cutoff, side="right"))
+    if not n:
+        return model
+    eye = np.eye(len(model.energy))
+    columns = eye[:, :n].copy()
+    s, t, k = forms.overlap, forms.action, forms.squared
+    if n < len(eye):
+        h = t + t.T
+        for i, e in enumerate(model.energy[:n]):
+            gram = k[n:, n:] - e * h[n:, n:] + e**2 * s[n:, n:]
+            rhs = k[n:, i] - e * h[n:, i] + e**2 * s[n:, i]
+            columns[n:, i] = linalg.solve((gram + gram.T) / 2, -rhs, assume_a="pos")
+    q, _ = linalg.qr(columns, mode="full")
+    low = q[:, :n]
+    block = low.T @ t @ low
+    energies, rotation = linalg.eigh((block + block.T) / 2)
+    q[:, :n] = low @ rotation
+    all_energy = np.r_[energies, model.energy[n:]]
+    order = np.argsort(all_energy)
+    q = q[:, order]
+    return Ritz(all_energy[order], model.vectors @ q, q.T @ model.dipoles)

@@ -138,6 +138,7 @@ def molecular_sobol(
     branches: int = 8,
     paired: bool = False,
     contacts: bool = False,
+    spectator_mix: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Sample one diffuse electron and compact electrons around random nuclei.
 
@@ -146,15 +147,19 @@ def molecular_sobol(
         rates and assignments of the diffuse electron. Paired sampling also
         marginalizes an opposite-spin valence partner. With contacts, one
         quarter of draws redraw one electron with an exponential radius about
-        a nucleus or another electron. Each draw uses the full mixture.
+        a nucleus or another electron. With paired sampling each spectator
+        independently follows the broader valence density with probability
+        ``spectator_mix``. Each draw uses the full mixture.
 
     Raises:
-        ValueError: Paired sampling requires a nonempty closed shell.
+        ValueError: Invalid mixture or incompatible closed-shell options.
     """
     n = net.ne
     up, down = net.spins
     if contacts and not paired:
         raise ValueError("Contact sampling requires paired sampling")
+    if not 0 <= spectator_mix < 1 or (spectator_mix and not paired):
+        raise ValueError("Expected a paired spectator mixture in [0, 1)")
     if paired and (up != down or up == 0):
         raise ValueError("Pair sampling requires a nonempty closed shell")
     seed = int(rng.integers(2**32))
@@ -174,12 +179,21 @@ def molecular_sobol(
     if paired:
         core_weights = charges**2 / (charges**2).sum()
         choices = u[:, 1 + 3 * n :]
-        core_centers = np.searchsorted(core_weights.cumsum()[:-1], choices)
+        # Reuse the center uniform to select the mixture component and
+        # map its conditional interval back to a fresh uniform variate.
+        soft = choices < spectator_mix
+        scale = (choices - spectator_mix) / (1 - spectator_mix)
+        core_centers = np.searchsorted(core_weights.cumsum()[:-1], scale)
+        if spectator_mix:
+            core_centers[soft] = (choices[soft] * len(atoms) / spectator_mix).astype(
+                int
+            )
         partner = (1 - diffuse // up) * up + branch // (n * branches)
         core_centers[rows, partner] = (choices[rows, partner] * len(atoms)).astype(int)
         core_centers[rows, diffuse] = centers[rows, diffuse]
         centers = core_centers
         decay = rates[centers, 0]
+        decay[soft] = 1.5
         decay[rows, partner] = 1.5
         decay[rows, diffuse] = 2.0 / 2.0 ** (branch % branches)
     else:
@@ -207,6 +221,10 @@ def molecular_sobol(
             val = logsumexp(-1.5 * d, axis=-1) + np.log(
                 1.5**3 / (8 * np.pi * len(atoms))
             )
+            if spectator_mix:
+                core = np.logaddexp(
+                    core + np.log1p(-spectator_mix), val + np.log(spectator_mix)
+                )
             tail_rate = 2.0 / 2.0 ** np.arange(branches)
             tail = logsumexp(
                 3 * np.log(tail_rate) - d[..., None] * tail_rate, axis=(-2, -1)

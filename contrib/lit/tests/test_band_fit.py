@@ -5,7 +5,7 @@
 
 import numpy as np
 import pytest
-from jaqmc_contrib_lit.band_fit import project_low_band, solve_band
+from jaqmc_contrib_lit.band_fit import dress_low_band, project_low_band, solve_band
 from jaqmc_contrib_lit.orbital import Ritz
 from jaqmc_contrib_lit.packet_bounds import ResponseForms
 
@@ -60,3 +60,25 @@ def test_reproject_band_preserves_source_and_treats_only_low_block() -> None:
     assert not len(result.indices)
     with pytest.raises(ValueError, match="common positive width"):
         solve_band(r, forms, z + np.array([0, 0.01j]), 0.45)
+
+
+def test_low_mode_dressing_matches_direct_full_action_minimum() -> None:
+    rng = np.random.default_rng(673)
+    v, _ = np.linalg.qr(rng.normal(size=(31, 9)))
+    energies = np.arange(1, 10) * 0.1
+    action = v * energies + 0.03 * rng.normal(size=v.shape)
+    dipole = rng.normal(size=(9, 1))
+    m = Ritz(energies, np.eye(9), dipole)
+    forms = ResponseForms.project(
+        m.vectors, 1, v.T @ v, v.T @ action, action.T @ action
+    )
+    result = dress_low_band(m, forms, 0.15)
+    shifted = action - energies[0] * v
+    b = np.linalg.lstsq(shifted[:, 1:], -shifted[:, 0], rcond=None)[0]
+    expected = np.r_[1, b]
+    expected /= np.linalg.norm(expected)
+    actual = result.vectors[:, 0]
+    np.testing.assert_allclose(abs(expected @ actual), 1.0, atol=1e-12)
+    np.testing.assert_allclose(result.energy[0], (v @ expected) @ (action @ expected))
+    np.testing.assert_allclose(result.vectors.T @ result.vectors, np.eye(9), atol=1e-12)
+    np.testing.assert_allclose(result.vectors @ result.dipoles, dipole)
