@@ -18,7 +18,9 @@ from joint_fields import build_fields
 from relax_ions import restore
 
 
-def cache(tag: str, source: Path, checkpoint: Path, folder: Path) -> None:
+def cache(
+    tag: str, source: Path, checkpoint: Path, folder: Path, *, fresh: bool = False
+) -> None:
     """Keep the old span, its two fitted lines and the previous peak solutions."""
     p = restore(tag, True)
     net = p.net
@@ -53,16 +55,22 @@ def cache(tag: str, source: Path, checkpoint: Path, folder: Path) -> None:
     batch = jax.jit(jax.vmap(lambda x: action_with_gradients(net, frozen, x, 7)))
     mix = 0.5 / max(net.ne - 2, 1)
     folder.mkdir(exist_ok=True, parents=True)
-    rng = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(311,)))
+    # The second experiment separates moment estimation from an untouched
+    # evaluation pool. Reserve the original two streams for exact replays.
+    streams = (353, 359) if fresh else (311, 313)
+    split, total = (4, 12) if fresh else (2, 7)
+    rng = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=streams[:1]))
     digest = hashlib.sha256()
-    for i in range(7):
-        if i == 2:
+    for i in range(total):
+        if i == split:
             digest = hashlib.sha256()
-            rng = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(313,)))
+            rng = np.random.default_rng(
+                np.random.SeedSequence(seed, spawn_key=streams[1:])
+            )
         x, logq = molecular_sobol(
             net,
             rng,
-            131072 if i < 2 else 65536,
+            131072 if fresh or i < split else 65536,
             branches=p.ion.branches,
             paired=True,
             contacts=True,
@@ -76,14 +84,11 @@ def cache(tag: str, source: Path, checkpoint: Path, folder: Path) -> None:
         grad *= factor[:, None, None]
         w *= factor[:, None]
         w += (zeros[0] - zeros[1]) * v
-        u = v[:, 3:5] + 1j * v[:, 5:7]
-        a = w[:, 3:5] + 1j * w[:, 5:7]
-        sq = abs(a - u * z - v[:, 7:8]) ** 2
-        rho = np.sqrt(sq.sum(0) / (v[:, 7] ** 2).sum())
         np.savez(
             folder / f"{i}.npz",
             tag=tag,
             seed=seed,
+            stream=streams[int(i >= split)],
             zeros=zeros,
             atoms=net.atoms,
             charges=net.charges,
@@ -98,9 +103,22 @@ def cache(tag: str, source: Path, checkpoint: Path, folder: Path) -> None:
             w=w,
             grad=grad,
         )
-        print(
-            tag, i, v.shape, rho, sq.max(0) / sq.sum(0), digest.hexdigest(), flush=True
-        )
+        if fresh:
+            print(tag, i, v.shape, digest.hexdigest(), flush=True)
+        else:
+            u = v[:, 3:5] + 1j * v[:, 5:7]
+            a = w[:, 3:5] + 1j * w[:, 5:7]
+            sq = abs(a - u * z - v[:, 7:8]) ** 2
+            rho = np.sqrt(sq.sum(0) / (v[:, 7] ** 2).sum())
+            print(
+                tag,
+                i,
+                v.shape,
+                rho,
+                sq.max(0) / sq.sum(0),
+                digest.hexdigest(),
+                flush=True,
+            )
     np.testing.assert_(digest.hexdigest() != previous)
 
 
@@ -110,6 +128,11 @@ if __name__ == "__main__":
     parser.add_argument("--source", type=Path, default=DATA)
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--fresh",
+        action="store_true",
+        help="Reserve four new moment groups and eight validation groups.",
+    )
     args = parser.parse_args()
     with jax.enable_x64():
-        cache(args.tag, args.source, args.checkpoint, args.out)
+        cache(args.tag, args.source, args.checkpoint, args.out, fresh=args.fresh)

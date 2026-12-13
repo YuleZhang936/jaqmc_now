@@ -221,6 +221,35 @@ $D_z u_z$ can also contain angular momentum two. A subsequent test
 should check rotational symmetry, rebuild the complete driven equation
 with the new neutral and reserve fresh samples for all accuracy claims.
 
+### Independent repeat of the full equations
+
+The [next experiment](reproduce_source.sh) freezes all three sets of
+neutral coefficients and the trained response features from this study.
+The primary trial includes both new dipole directions and their products.
+The original neutral products and the addition of just two dipoles are
+controls. The single-axis geometry remains unchanged. The calculation
+can be repeated from the repository root with about 92 GiB of local
+storage for the four sets of weighted rows and moments.
+
+```bash
+d=contrib/lit/examples/closed_shell/all_electron
+bash "$d/reproduce_source.sh" runs/source_replay
+python "$d/audit_source.py" runs/source_replay/*_response.npz
+```
+
+For each system and seed [field measurement](source_fields.py)
+uses 12 new groups of 131,072 configurations. The first four groups
+on stream 353 set a separate Rayleigh zero and dipole center for each
+neutral. The [full fit](source_response.py) repeats the two residual
+updates and the low-mode correction. The band solver permits 128
+snapshots and applies the same stopping test as before. Stream 359
+provides eight untouched groups for the complete spectra, driven
+residuals and independent dipole checks. The solver fixes all three
+models before opening these groups. The [audit](audit_source.py)
+compares all three methods and estimates standard errors by leaving
+out entire groups. The frozen-pole estimates above do not enter these
+predictions.
+
 ## Full-band validation
 
 Grid maxima use $\|X\|^2$ with all contributions present. A background

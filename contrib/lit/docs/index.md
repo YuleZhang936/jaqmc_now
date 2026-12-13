@@ -382,6 +382,11 @@ energy zero, length and velocity dipoles, full equation residuals
 and the relative spectral discrepancy on a common LiH grid. Both
 seeds improve the residuals while missing the accuracy targets.
 
+The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/reproduce_source.sh`
+experiment returns the dipole of each previous low mode to the neutral
+trial space. It compares three frozen neutral functions on new fitting
+and validation streams. The response is solved again for each source.
+
 ### Correlated exponential envelopes and atomic validation
 
 ```bash

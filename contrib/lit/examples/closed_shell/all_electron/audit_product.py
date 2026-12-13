@@ -8,9 +8,9 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-from atomic_lines import LEVELS
+from atomic_lines import BE_STRENGTH, LEVELS
 from audit import DATA, HERE, control
-from audit_growth import STRENGTH, TAGS
+from audit_growth import TAGS
 from scipy.signal import find_peaks
 
 BANDS = ("parent_dressed", "learned_dressed", "updated_dressed")
@@ -295,7 +295,7 @@ def audit(folder: Path, tag: str) -> None:
                     "  mHa",
                     ((e[i] - LEVELS["be"]) * 1e3).round(4),
                     "f percent",
-                    (100 * (f / STRENGTH - 1)).round(3),
+                    (100 * (f / BE_STRENGTH - 1)).round(3),
                 )
             if name not in BANDS:
                 continue

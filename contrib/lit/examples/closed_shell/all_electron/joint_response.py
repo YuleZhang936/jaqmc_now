@@ -53,6 +53,8 @@ def evaluate(
     z: np.ndarray,
     out: dict[str, Any],
     benchmark: bool,
+    *,
+    limit: int = 64,
 ) -> None:
     """Store unshifted spectra on the entire grid with an exact solver cross-check."""
     forms = ResponseForms.project(model.vectors, 1, *fit)
@@ -63,7 +65,7 @@ def evaluate(
         out[f"{name}_{key}_skew"] = np.max(abs(gram - gram.T))
         gram[:] = (gram + gram.T) / 2
     start = perf_counter()
-    solution = solve_band(model, forms, z, z.real[-1])
+    solution = solve_band(model, forms, z, z.real[-1], limit=limit)
     elapsed = perf_counter() - start
     c = solution.coefficients
     out[f"{name}_solver_seconds"] = elapsed

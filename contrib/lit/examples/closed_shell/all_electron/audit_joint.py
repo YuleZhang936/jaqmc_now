@@ -8,9 +8,9 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-from atomic_lines import LEVELS
+from atomic_lines import BE_STRENGTH, LEVELS
 from audit import DATA, HERE, control
-from audit_growth import STRENGTH, TAGS
+from audit_growth import TAGS
 from scipy.signal import find_peaks
 
 METHODS = ("original", "original_hidden", "refined", "refined_hidden", "refined_low")
@@ -166,7 +166,7 @@ def audit(tag: str, folder: Path) -> None:
                     "f",
                     f,
                     "percent",
-                    (100 * (f / STRENGTH - 1)).round(3),
+                    (100 * (f / BE_STRENGTH - 1)).round(3),
                 )
             else:
                 x, ref = control("lih")

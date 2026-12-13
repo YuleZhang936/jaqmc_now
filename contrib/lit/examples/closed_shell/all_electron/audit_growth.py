@@ -8,13 +8,12 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-from atomic_lines import LEVELS
+from atomic_lines import BE_STRENGTH, LEVELS
 from audit import DATA, HERE, control
 from refine_source import report
 from scipy.signal import find_peaks
 
 TAGS = ("be", "be_repeat", "lih_polar", "lih_polar_repeat")
-STRENGTH = np.array([1.38, 0.00898])
 
 
 def audit(folder: Path, tag: str) -> np.ndarray:
@@ -83,7 +82,7 @@ def audit(folder: Path, tag: str) -> np.ndarray:
                 print(
                     "Be mHa, percent",
                     1e3 * (e[idx] - LEVELS["be"]),
-                    100 * (f / STRENGTH - 1),
+                    100 * (f / BE_STRENGTH - 1),
                 )
                 print("snapshot mHa", 1e3 * (d[f"{p}_snapshot_energy"] - LEVELS["be"]))
             else:

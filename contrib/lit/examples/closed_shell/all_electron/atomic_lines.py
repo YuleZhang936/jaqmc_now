@@ -19,6 +19,8 @@ from scipy.signal import find_peaks
 # NIST Handbook level differences from the singlet ground state in cm^-1.
 # See atoms.md for the direct measurements and transition assignments.
 HARTREE_CM = 219474.63136314
+# Be I recommendations from Fuhr and Wiese (2010), Table 3.
+BE_STRENGTH = np.array([1.38, 0.00898])
 LEVELS = {
     "he": np.array([171134.8970, 186209.3651, 191492.7120]) / HARTREE_CM,
     "be": np.array([42565.35, 60187.34]) / HARTREE_CM,
