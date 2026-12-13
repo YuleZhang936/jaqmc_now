@@ -6,6 +6,9 @@
 import numpy as np
 from scipy import linalg
 
+from jaqmc_contrib_lit.orbital import Ritz
+from jaqmc_contrib_lit.packet_bounds import ResponseForms
+
 
 def resolve_fields(
     values: np.ndarray, actions: np.ndarray, tolerance: float
@@ -69,3 +72,42 @@ def fit_residual(
         gram = k - delta * t.T - delta.conjugate() * t + abs(delta) ** 2 * s
         coeff[:, i] = linalg.solve(gram, q - delta.conjugate() * p, assume_a="pos")
     return u @ coeff, u.shape[1]
+
+
+def relax_response(
+    model: Ritz, forms: ResponseForms, z: np.ndarray, cutoff: float
+) -> np.ndarray:
+    """Minimize the driven residual over all Ritz amplitudes above a cutoff.
+
+    The constrained amplitudes come from the fit alone. The high-energy
+    part compensates for the full action defect of those amplitudes,
+    including action outside the retained Ritz space.
+
+    Args:
+        model: Ritz system in energy order.
+        forms: Fit moments projected into the same Ritz coordinates.
+        z: Complex excitation energies.
+        cutoff: Maximum protected energy, in Hartree.
+
+    Returns:
+        Complex coefficients by frequency, raw field and source.
+    """
+    split = np.searchsorted(model.energy, cutoff, side="right")
+    c = model.amplitudes(z)
+    if split < len(model.energy):
+        s, t, k = forms.overlap, forms.action, forms.squared
+        high = slice(split, None)
+        for i, shift in enumerate(z):
+            gram = (
+                k[high]
+                - shift * t.T[high]
+                - shift.conjugate() * t[high]
+                + abs(shift) ** 2 * s[high]
+            )
+            rhs = (
+                forms.action_source[high]
+                - shift.conjugate() * forms.source[high]
+                - gram[:, :split] @ c[i, :split]
+            )
+            c[i, high] = linalg.solve(gram[:, high], rhs, assume_a="pos")
+    return model.vectors @ c

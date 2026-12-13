@@ -251,6 +251,57 @@ ground defect and source mass. The three partitions can overlap each other.
 The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/conditioned.md`
 study re-evaluates two frozen solutions using a separate contact proposal.
 
+### Optimizing ionic readouts in the driven equation
+
+The standalone four-electron example starts with an archived axial
+response and its neutral, cation and dication FermiNet checkpoints.
+
+```bash
+d=contrib/lit/examples/closed_shell/all_electron
+out=runs/relaxed_be
+python "$d/relax_ions.py" be --out "$out" --contacts
+python "$d/solve_ions.py" be --input "$out" --output "$out/be_relaxed_contact.npz"
+python "$d/check_ions.py" be --source "$out" --output "$out/be_check.npz"
+```
+
+The first two in-band Ritz vectors of the parent fit define active
+amplitudes $F_{m,I}$ for each electron partition $I$ with exchange sign $s_I$.
+For each ion the response gains columns
+
+$$
+ B_{md} = \sum_I s_I F_{m,I} D_d(S_I), \qquad
+ B_{mk} = \sum_I s_I F_{m,I} g(S_I) J_k(I,S_I).
+$$
+
+Here $D_d$ is one determinant of the ionic network, $g=\sum_d D_d$,
+and $S_I$ contains the spectator coordinates. Both ion readouts vary
+linearly, with their internal orbitals frozen. The radial factors include
+sums of exponentials in spectator-nuclear and spectator-pair distances.
+The `--contacts` experiment adds a further block with active-nuclear,
+active-spectator and joint three-distance terms. It evaluates all
+prefixes on a common contact-enriched proposal with a fresh random stream.
+The calculation differentiates complete products without dividing by
+$g$. It requires a closed shell with at least four electrons, both ion
+checkpoints and zero `contact_radius`.
+
+Each nested space gets its own projected energies $E_j$ and dipoles $d_j$.
+For $A=H-E_0$, $z=\omega+i\eta$ and Ritz basis $U$, the constrained
+solve keeps $c_j=d_j/(E_j-z)$ for $E_j$ up to the upper band edge.
+It solves for all remaining amplitudes together by minimizing
+
+$$
+ \left\|(A-z)U c-\Phi\right\|^2.
+$$
+
+The complex normal equations use $K-zT^T-z^*T+|z|^2 S$ with
+$K=(AU)^T AU$, $T=U^T AU$ and $S=U^T U$. Keeping both cross terms
+accounts for sampling asymmetry. This constraint protects low-energy
+amplitudes from collapsing in a poor space. It also preserves any
+bias in the fitted low poles. Only independent residuals assess the
+resulting equation error. The
+{ghsrc}`contrib/lit/examples/closed_shell/all_electron/relaxation.md`
+comparison separates changes in the span from changes in the solve.
+
 ### Correlated exponential envelopes and atomic validation
 
 ```bash

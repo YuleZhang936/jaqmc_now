@@ -3,13 +3,17 @@
 
 """Physical tests for molecular pair channels."""
 
+from unittest.mock import patch
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from jaqmc_contrib_lit.config import PacketConfig
+from jaqmc_contrib_lit.config import PacketConfig, ResponseConfig
 from jaqmc_contrib_lit.fermi_packets import FermiPackets
 from jaqmc_contrib_lit.ground import Ground
+from jaqmc_contrib_lit.ion_relaxation import RelaxedFields
+from jaqmc_contrib_lit.ionic import IonicChannels
 from jaqmc_contrib_lit.nes_packets import PacketNetwork
 from jaqmc_contrib_lit.nes_sampling import molecular_sobol
 from jaqmc_contrib_lit.network import CoulombHamiltonian
@@ -22,43 +26,44 @@ from jaqmc.app.molecule.wavefunction.ferminet import FermiNetWavefunction
 from jaqmc.utils.atomic import AtomInitialization
 
 
+def state(x: jax.Array, charge: int) -> Ground:
+    system = MoleculeConfig(
+        atoms=[
+            AtomConfig(
+                symbol="Be",
+                coords=[0.0, 0.0, 0.0],
+                initialization=AtomInitialization(local_charge=charge),
+            )
+        ],
+        total_charge=charge,
+        s_z=0.5 * (charge % 2),
+    )
+    model = FermiNetWavefunction(
+        nspins=system.electron_spins,
+        ndets=2,
+        hidden_dims_single=[6, 6],
+        hidden_dims_double=[3, 3],
+    )
+    data = MoleculeData(
+        electrons=x[: 4 - charge], atoms=jnp.zeros((1, 3)), charges=jnp.array([4.0])
+    )
+    params = jax.tree.map(
+        lambda v: v.astype(jnp.float64), model.init_params(data, jax.random.key(20))
+    )
+    return Ground(system, model, data, params, -14.0, 0)
+
+
 @pytest.mark.parametrize(
     ("conditioned", "cutoff"), [(False, 0.0), (True, 0.0), (True, 0.5)]
 )
 def test_correlated_pair_action_and_fermion_exchange(
     conditioned: bool, cutoff: float
 ) -> None:
-    def state(charge: int) -> Ground:
-        system = MoleculeConfig(
-            atoms=[
-                AtomConfig(
-                    symbol="Be",
-                    coords=[0.0, 0.0, 0.0],
-                    initialization=AtomInitialization(local_charge=charge),
-                )
-            ],
-            total_charge=charge,
-            s_z=0.0,
-        )
-        model = FermiNetWavefunction(
-            nspins=system.electron_spins,
-            ndets=2,
-            hidden_dims_single=[6, 6],
-            hidden_dims_double=[3, 3],
-        )
-        data = MoleculeData(
-            electrons=x[: 4 - charge], atoms=jnp.zeros((1, 3)), charges=jnp.array([4.0])
-        )
-        params = jax.tree.map(
-            lambda v: v.astype(jnp.float64), model.init_params(data, jax.random.key(20))
-        )
-        return Ground(system, model, data, params, -14.0, 0)
-
     with jax.enable_x64():
         x = jnp.asarray(np.random.default_rng(42).normal(size=(4, 3)))
         if cutoff:
             x = x.at[2].set(x[0] + jnp.array([0.04, -0.08, 0.05]))
-        neutral = state(0)
+        neutral = state(x, 0)
         net = FermiPackets(
             neutral,
             PacketConfig(
@@ -72,7 +77,7 @@ def test_correlated_pair_action_and_fermion_exchange(
         )
         with pytest.raises(ValueError, match="Dication"):
             PairFields(net, np.zeros(3), (0, 2), neutral)
-        fields = PairFields(net, np.zeros(3), (0, 2), state(2))
+        fields = PairFields(net, np.zeros(3), (0, 2), state(x, 2))
         if conditioned:
             frozen = fields.values(x)
             net.params = net.params.at[:, -3:].set(
@@ -190,3 +195,38 @@ def test_marginal_density_of_pair_sampling(contacts: bool) -> None:
     np.testing.assert_allclose(
         ((points**2).sum((1, 2)) * expected / proposal).mean(), total, rtol=0.03
     )
+
+
+def test_ionic_readouts_preserve_parent_and_antisymmetry() -> None:
+    with jax.enable_x64():
+        rng = np.random.default_rng(9)
+        x = jnp.asarray(rng.normal(size=(4, 3)))
+        opt = PacketConfig(
+            pair_checkpoint="core",
+            ion_checkpoint="cation",
+            packet_width=8,
+            ion_modes=8,
+            ion_width=8,
+            condition_ion=True,
+            condition_pair=True,
+            polarize_ion=True,
+        )
+        net = FermiPackets(state(x, 0), opt, 77)
+        pair = PairFields(net, np.zeros(3), (0, 2), state(x, 2))
+        net.params = net.params.at[:, -3:].set(0.1)
+        with patch("jaqmc_contrib_lit.ionic.load_ground", return_value=state(x, 1)):
+            ion = IonicChannels(net, opt)
+        ion.fit(ResponseConfig(), rng, 77, -14.0, np.array([0.1, 0.4]) + 0.003j)
+        parent = jnp.concatenate((pair.values(x), ion.evaluate(x, pair.axes)))
+        modes = rng.normal(size=(len(parent) - 1, 2))
+        fields = RelaxedFields(pair, ion, modes, coupling=True)
+        v = fields.values(x)
+        np.testing.assert_allclose(v[: len(parent)], parent, atol=1e-13)
+        # Equal determinant weights must reconstruct the ionic parts
+        # of the full modal expansion, including all exchange signs.
+        det = v[len(parent) : len(parent) + 8].reshape(2, 2, 2)
+        np.testing.assert_allclose(det.sum((0, 2)), parent[3:] @ modes[2:], atol=1e-12)
+        for swap in ([1, 0, 2, 3], [0, 1, 3, 2]):
+            np.testing.assert_allclose(
+                fields.values(x[jnp.array(swap)]), -v, atol=1e-12
+            )

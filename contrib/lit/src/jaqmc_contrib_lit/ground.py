@@ -30,13 +30,18 @@ class Ground:
     energy: float
     step: int
 
-    def amplitude(self, x: jax.Array) -> jax.Array:
+    def determinants(self, x: jax.Array) -> jax.Array:
+        """Return the signed terms of the neural readout at one configuration."""
         from jaqmc_contrib_lit.network import determinant
 
         orbitals = self.model.orbitals(
             self.params, self.data.merge({"electrons": x}), precision="standard"
         )
-        return determinant(orbitals).sum()
+        return determinant(orbitals)
+
+    def amplitude(self, x: jax.Array) -> jax.Array:
+        """Return the signed wavefunction of the restored state."""
+        return self.determinants(x).sum()
 
 
 def load_ground(config: GroundStateConfig) -> Ground:

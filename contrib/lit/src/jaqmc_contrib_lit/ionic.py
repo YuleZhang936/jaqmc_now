@@ -146,10 +146,15 @@ class IonicChannels:
 
     def evaluate(self, x: jax.Array, axes: jax.Array) -> jax.Array:
         """Return smooth compact radial waves in the open dipole channels."""
+        return self.contract(x, axes, self.spectators(x))
+
+    def contract(
+        self, x: jax.Array, axes: jax.Array, spectator: jax.Array
+    ) -> jax.Array:
+        """Return ionic channels for a supplied signed cation readout."""
         r = x - self.center
         d = jnp.sqrt(1 + (r * r).sum(1))
         window = jnp.maximum(0, 1 - (d / self.radius) ** 8) ** 3
-        spectator = self.spectators(x)
         envelope = spectator * window / d
         f = envelope[:, None] * jnp.sin(d[:, None] * self.k)
         p = (r[:, axes] / d[:, None]).T @ f

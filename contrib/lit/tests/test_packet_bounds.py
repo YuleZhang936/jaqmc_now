@@ -12,8 +12,10 @@ from jaqmc_contrib_lit.fermi_packets import FermiPacketFields, FermiPackets
 from jaqmc_contrib_lit.ground import Ground
 from jaqmc_contrib_lit.ionic import IonicChannels
 from jaqmc_contrib_lit.nes_packets import packet_objective
+from jaqmc_contrib_lit.nes_projection import nes_projection
 from jaqmc_contrib_lit.network import CoulombHamiltonian
 from jaqmc_contrib_lit.packet_bounds import ResponseForms
+from jaqmc_contrib_lit.residual_fit import relax_response
 
 from jaqmc.app.molecule.config.atom import AtomBuilder
 from jaqmc.app.molecule.data import MoleculeData
@@ -169,3 +171,22 @@ def test_dark_lowest_mode_completes_the_response_norm() -> None:
     np.testing.assert_allclose(np.vdot(c, c), 3.0)
     np.testing.assert_allclose(c[0], 1 + 0.5j)
     np.testing.assert_allclose(rho, np.linalg.norm((w - z * v) @ c - v[:, 0]))
+
+
+def test_constrained_residual_matches_direct_complex_least_squares() -> None:
+    rng = np.random.default_rng(62)
+    v, w = rng.normal(size=(2, 40, 9))
+    s, t, k = v.T @ v, v.T @ w, w.T @ w
+    model = nes_projection(s, t, 2, 1e-9)
+    forms = ResponseForms.project(model.vectors, 2, s, t, k)
+    z = np.array([0.12 + 0.03j, 0.3 + 0.09j])
+    coeff = relax_response(model, forms, z, model.energy[2])
+    for shift, c, amplitudes in zip(z, coeff, model.amplitudes(z), strict=True):
+        a = w - shift * v
+        fixed = model.vectors[:, :3] @ amplitudes[:3]
+        high = model.vectors[:, 3:]
+        extra = np.linalg.lstsq(a @ high, v[:, :2] - a @ fixed, rcond=None)[0]
+        np.testing.assert_allclose(c, fixed + high @ extra, atol=1e-12)
+        np.testing.assert_allclose(
+            model.vectors[:, :3].T @ s @ c, amplitudes[:3], atol=1e-12
+        )

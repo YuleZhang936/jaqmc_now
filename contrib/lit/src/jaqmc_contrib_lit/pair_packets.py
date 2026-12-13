@@ -60,6 +60,10 @@ class PairFields(FermiPacketFields):
         core = self.signs * spectator_values(
             self.spectator, x, self.rows, self.net.spins[0], self.cutoff
         )
+        return self.condition(x, core)
+
+    def condition(self, x: jax.Array, core: jax.Array) -> jax.Array:
+        """Return conditional amplitudes for a supplied signed ionic readout."""
         if not self.rates.size:
             return core
         d = jnp.linalg.norm(x[self.active][:, :, None] - x[self.rows][:, None], axis=-1)

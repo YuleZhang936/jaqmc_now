@@ -1,5 +1,9 @@
 # Dipole spectra with a residual ion
 
+The [ionic relaxation study](relaxation.md) varies both neural ion
+readouts in Be and LiH. It compares projected spectra with constrained
+solutions of the driven equation on common held-out configurations.
+
 The [atomic benchmarks](atoms.md) compare independent equation residuals
 with measured He and Be line positions and oscillator strengths. The new
 two-electron solver resolves a bound window with and without nuclear recoil.
