@@ -1,4 +1,132 @@
-# Frequency-shared molecular NQS–LIT
+# Frequency-shared molecular LIT
+
+## Molecular spectra from singles and doubles
+
+The `cisd` method computes the dipole response from the molecular geometry
+and spin populations. The He example covers 1,201 frequencies from 0.75 to
+1.05 Ha. The water example computes all three Cartesian polarizations.
+
+```bash
+uv sync --package jaqmc-contrib-lit
+source .venv/bin/activate
+export JAX_PLATFORMS=cpu OPENBLAS_NUM_THREADS=4 OMP_NUM_THREADS=4 MKL_NUM_THREADS=4
+jaqmc lit run --yml contrib/lit/examples/cisd/he.yml workflow.save_path=runs/cisd_he
+jaqmc lit run --yml contrib/lit/examples/cisd/water.yml workflow.save_path=runs/cisd_water
+python contrib/lit/examples/cisd/audit.py
+```
+
+The last command checks the archived spectra in {ghsrc}`contrib/lit/examples/cisd`.
+The directory includes example inputs, pointwise comparisons, the independent
+one-electron reference calculations, and cases where a small basis fails.
+Each fresh run saves its own `lit_spectrum.npz` and resolved configuration.
+The calculation is deterministic up to numerical library and roundoff effects.
+It needs no training, checkpoint, measured peak position, or reference curve.
+
+### Orbital space and response
+
+`lit.cisd.system` is a {class}`~jaqmc.app.molecule.config.MoleculeConfig`.
+PySCF supplies restricted closed- or open-shell Hartree–Fock orbitals for an
+all-electron molecule. The default `basis` is `aug-cc-pvdz`.
+`frozen_core` holds the lowest doubly occupied orbitals fixed and incorporates
+their Coulomb and exchange fields in the active Hamiltonian.
+`uncontract` expands Gaussian shells into primitives. Each of the optional
+`diffuse_layers` adds one shell for every angular momentum through
+`diffuse_lmax` (default 1) at the center of nuclear charge. Exponents start
+from the smallest available exponent of that angular momentum and decrease
+by `diffuse_ratio` per layer. A missing channel inherits the nearest available
+angular momentum. PySCF removes near-linear dependencies in the orbital metric.
+
+The reference determinant and all spin-conserving single and double
+promotions define a projector $P$. The lowest root $g$ in the reference
+symmetry sector gives $E_0$. Each source is the projected, centered dipole
+$b_q = (P-|g\rangle\langle g|)D_qg$. For eigenpairs of $PHP$ in sectors
+coupled to the source, $e_j=E_j-E_0$ and $w_{jq}=|\langle j|b_q\rangle|^2$.
+The entire grid shares one spectral measure per basis.
+
+$$
+F_q(z)=\sum_j \frac{w_{jq}}{e_j-z},\qquad
+L_q(\omega,\eta)=\frac{\operatorname{Im} F_q(\omega+i\eta)}{\eta}.
+$$
+
+The archive includes `poles`, `dipole_strength`, `orbital_lit`, and the
+energy-weighted sum $2\sum_j e_jw_{jq}$. With one or two active electrons
+the determinant expansion spans the full fixed-spin space of this orbital
+basis. Larger systems have an additional excitation-rank error. CISD lacks
+size extensivity. A single reference can fail for strong correlation, near
+degeneracies, and ground states of another spin or spatial symmetry.
+
+### Optional basis extrapolation and continuum estimate
+
+A cation calculation in the same orbitals estimates the ionization threshold
+$I$ by removing a highest occupied electron and allowing singles and doubles
+in that reference sector. Competing ionic states and additional channels
+require independent checks. The following approximations are off by default.
+
+* With `smaller_basis` and primary `cardinal` $X$, a consecutive basis pair
+  gives $e_\infty=e_X+(e_X-e_{X-1})/[(X/(X-1))^p-1]$. The empirical
+  `extrapolation_power` $p$ defaults to 4. Bright lines below $I-3\delta$
+  are paired by mutual nearest binding energy within
+  $\delta$, set by `fit_width` (default 0.003 Ha). Unmatched lines retain their
+  primary energies. The dense region follows the extrapolated threshold
+  shift. Strengths keep their primary values.
+* With `continuum=true`, adaptive rational approximants (AAA) fit the complex
+  response on 21 rays in the upper half plane. Their origins have imaginary
+  part $\delta$ and real offsets of $-6\delta,-8\delta,-10\delta$ from $I$.
+  Angles range from 72 to 90 degrees. Each fit uses 200 points and
+  `continuation_tolerance` (default $3\times10^{-5}$). The ten curves with
+  smallest median scaled deviations from the ensemble median on a fixed
+  probe grid are averaged per polarization. A linear blend transitions from
+  the pole sum at $I-3\delta$ to this estimate at $I-\delta$.
+  The probe spans $I-3\delta$ through $I+50\delta$. Extrapolation far
+  beyond that window needs additional convergence checks.
+
+`adjusted_lit` uses the adjusted poles directly. `signed_lit` includes every
+enabled approximation. `broadened` equals $\eta L/\pi$. The interquartile
+spread `continuation_iqr` measures sensitivity to contour selection.
+A small spread can coexist with large basis errors. Continuation can create
+or suppress weak features and can yield negative values. The workflow
+reports `spectrum_nonnegative` without clipping. The real-space residual
+protocol is unevaluated, so `protocol_passed` and `real_space_validated`
+remain false.
+
+The following example evaluates another half-width from a saved measure.
+
+```python
+import numpy as np
+from jaqmc_contrib_lit.cisd_response import evaluate_poles
+
+with np.load("runs/cisd_he/lit_spectrum.npz") as data:
+    direct, estimate, spread = evaluate_poles(
+        data["adjusted_poles"],
+        data["dipole_strength"],
+        data["omega"],
+        0.004,
+        threshold=float(data["adjusted_threshold"]) if data["continuum"] else None,
+        fit_width=float(data["fit_width"]),
+        tolerance=float(data["continuation_tolerance"]),
+    )
+```
+
+### Cost and convergence
+
+For $o$ occupied and $v$ virtual spin orbitals, the retained determinant
+count $D=O(o^2v^2)$ follows from generating the excitations before combining
+spin strings. No full CI address table is needed. With $M$ active spatial
+orbitals, the packed integrals take $O(M^4)$ space. Dense symmetry blocks
+of sizes $d_s$ take $O(\max_s d_s^2)$ working space and
+$O(\sum_s d_s^3)$ diagonalization work. The spectator lists also store
+up to $O(DN^2)$ deletion records with keys of length $O(N)$ for $N$ active
+electrons. `max_memory_mb` (default 4000) checks integral and dense sector
+sizes approximately. It cannot bound peak memory in Python or external
+libraries. After diagonalization each direct grid costs $O(n_\omega D)$
+per axis or less. Only the small rational fits are repeated for continuation.
+
+At fixed rank with converged orbitals, this is polynomial work, with a
+worst-case dense diagonalization cost of $O(M^{12})$. The implementation
+targets small systems. A fixed error tolerance has no such scaling guarantee.
+For a new molecule, compare basis pairs, angular channels, radial densities,
+active cores, and the raw and continued estimates. Resolve discrepancies
+near thresholds before assigning a physical peak.
 
 ## Static NES-VMC and frozen orbital derivatives
 

@@ -1,0 +1,22 @@
+lit:
+  method: cisd
+  axes: z
+  eta: 0.003
+  omega:
+    minimum: 0.05
+    maximum: 0.4
+    points: 1401
+  cisd:
+    system:
+      atoms:
+        - symbol: Li
+          coords: [0, 0, 0]
+        - symbol: H
+          coords: [0, 0, 3]
+    basis: aug-cc-pvtz
+    smaller_basis: aug-cc-pvdz
+    cardinal: 3
+    frozen_core: 1
+    uncontract: true
+    diffuse_layers: 18
+    continuum: true

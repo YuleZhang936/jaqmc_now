@@ -294,11 +294,62 @@ class NESConfig:
 
 
 @configurable_dataclass
+class CISDConfig:
+    """Fixed excitation rank and optional continuation of the dipole resolvent.
+
+    Args:
+        system: All-electron molecule, coordinates and spin populations.
+        basis: PySCF orbital basis for the primary spectrum.
+        frozen_core: Number of lowest doubly occupied orbitals to hold fixed.
+        uncontract: Expand contracted Gaussian shells into primitive functions.
+        diffuse_layers: Extra radial shells per channel at the nuclear charge center.
+        diffuse_lmax: Highest angular momentum of the additional shells.
+        diffuse_ratio: Ratio of successive exponents, tightest to most diffuse.
+        smaller_basis: Optional second basis for excitation energy extrapolation.
+        cardinal: Cardinal number of the primary member of a consecutive basis pair.
+        extrapolation_power: Power for inverse cardinal extrapolation.
+        continuum: Continue the complex response around the ionization threshold.
+        fit_width: Fixed scale in Hartree for pole matching and continuation.
+        continuation_tolerance: Relative accuracy for adaptive rational fits.
+        max_memory_mb: Approximate memory budget for integrals and dense CI blocks.
+    """
+
+    system: MoleculeConfig = field(default_factory=MoleculeConfig)
+    basis: str = "aug-cc-pvdz"
+    frozen_core: int = Field(default=0, ge=0)
+    uncontract: bool = False
+    diffuse_layers: int = Field(default=0, ge=0)
+    diffuse_lmax: int = Field(default=1, ge=0)
+    diffuse_ratio: float = Field(default=1.65, gt=1.0, allow_inf_nan=False)
+    smaller_basis: str = ""
+    cardinal: int = Field(default=0, ge=0)
+    extrapolation_power: float = Field(default=4.0, gt=0.0, allow_inf_nan=False)
+    continuum: bool = False
+    fit_width: float = Field(default=0.003, gt=0.0, allow_inf_nan=False)
+    continuation_tolerance: float = Field(default=3.0e-5, gt=0.0, lt=1.0)
+    max_memory_mb: int = Field(default=4000, gt=0)
+
+    def __post_init__(self) -> None:
+        if self.smaller_basis and (
+            self.cardinal < 2 or self.smaller_basis == self.basis
+        ):
+            raise ValueError("Extrapolation requires distinct bases and cardinal >= 2")
+        if (
+            self.system.pp
+            or min(self.system.electron_spins) < 0
+            or sum(self.system.electron_spins) < 1
+            or any(a.charge != a.atomic_number for a in self.system.atoms)
+        ):
+            raise ValueError("CISD requires a physical all-electron molecule")
+
+
+@configurable_dataclass
 class LITConfig:
     """Full-space dipole response in atomic units.
 
     Args:
         method: Molecular response solver.
+        cisd: Molecular singles and doubles spectrum settings.
         nes: Static multistate wavefunction and training options.
         frequency: Joint two-stage training and validation options.
         axes: Cartesian diagonal views to include in the spectrum archive.
@@ -309,8 +360,9 @@ class LITConfig:
     """
 
     method: Literal[
-        "nes_vmc", "frequency_galerkin", "orbital_tangent", "neural_galerkin"
+        "cisd", "nes_vmc", "frequency_galerkin", "orbital_tangent", "neural_galerkin"
     ] = "frequency_galerkin"
+    cisd: CISDConfig = field(default_factory=CISDConfig)
     nes: NESConfig = field(default_factory=NESConfig)
     frequency: FrequencyTrainingConfig = field(default_factory=FrequencyTrainingConfig)
     axes: str = "xyz"

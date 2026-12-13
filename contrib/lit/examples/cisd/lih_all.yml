@@ -1,0 +1,16 @@
+lit:
+  method: cisd
+  axes: z
+  eta: 0.003
+  omega:
+    minimum: 0.05
+    maximum: 0.4
+    points: 1401
+  cisd:
+    system:
+      atoms:
+        - symbol: Li
+          coords: [0, 0, 0]
+        - symbol: H
+          coords: [0, 0, 3]
+    basis: aug-cc-pvdz

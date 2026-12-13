@@ -1,0 +1,19 @@
+lit:
+  method: cisd
+  axes: xyz
+  eta: 0.003
+  omega:
+    minimum: 0.2
+    maximum: 0.7
+    points: 2001
+  cisd:
+    system:
+      atoms:
+        - symbol: O
+          coords: [0, 0, 0]
+        - symbol: H
+          coords: [0, 1.43233673, 1.10715266]
+        - symbol: H
+          coords: [0, -1.43233673, 1.10715266]
+    frozen_core: 1
+    basis: cc-pvdz

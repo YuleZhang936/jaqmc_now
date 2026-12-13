@@ -1,0 +1,20 @@
+lit:
+  method: cisd
+  axes: z
+  eta: 0.003
+  omega:
+    minimum: 0.35
+    maximum: 0.65
+    points: 1201
+  cisd:
+    system:
+      s_z: 0.5
+      atoms:
+        - symbol: H
+          coords: [0, 0, 0]
+    basis: aug-cc-pv5z
+    smaller_basis: aug-cc-pvqz
+    cardinal: 5
+    uncontract: true
+    diffuse_layers: 18
+    continuum: true

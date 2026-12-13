@@ -1,7 +1,7 @@
 # Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
 # SPDX-License-Identifier: Apache-2.0
 
-"""Frequency-shared, full-space molecular NQS–LIT workflow."""
+"""Frequency-shared molecular LIT workflow."""
 
 import logging
 from itertools import pairwise
@@ -47,9 +47,17 @@ class LITWorkflow(Workflow):
         cfg = self.lit_config
         self.axes = _axis_indices(cfg.axes)
         self.omega = _lit_omega_grid(cfg)
+        if cfg.method == "cisd":
+            if cfg.ground.checkpoint_path or cfg.ground.energy is not None:
+                raise ValueError("CISD infers the ground from lit.cisd.system")
+            return
         if cfg.method == "nes_vmc":
             self._validate_nes()
             return
+        self._validate_response()
+
+    def _validate_response(self) -> None:
+        cfg = self.lit_config
         if self.omega.max() <= 0:
             raise ValueError(
                 "A positive upper frequency is required for radial initialization"
@@ -121,7 +129,7 @@ class LITWorkflow(Workflow):
 
     def build_runtime(self) -> None:
         if jax.process_count() != 1:
-            raise ValueError("Full-space LIT currently uses one process")
+            raise ValueError("Molecular LIT currently uses one process")
 
     def _save_monitor(self, step: int, state: dict) -> None:
         path = self.save_path / f"lit_monitor_{step:06d}.npz"
@@ -136,7 +144,11 @@ class LITWorkflow(Workflow):
         )
         start = perf_counter()
         with jax.enable_x64():
-            if cfg.method == "nes_vmc":
+            if cfg.method == "cisd":
+                from jaqmc_contrib_lit.cisd_response import run_cisd
+
+                payload = run_cisd(cfg.cisd, self.omega, self.axes, cfg.eta)
+            elif cfg.method == "nes_vmc":
                 from jaqmc_contrib_lit.nes_run import run_nes
 
                 payload = run_nes(cfg, self.omega, self.axes, seed, self.save_path)
@@ -156,6 +168,13 @@ class LITWorkflow(Workflow):
             total_seconds=perf_counter() - start,
         )
         _write_archive(self.save_path / "lit_spectrum.npz", payload)
+        if cfg.method == "cisd":
+            logger.info(
+                "Saved %d frequencies in %.2fs. No real-space residual validation.",
+                len(self.omega),
+                payload["total_seconds"],
+            )
+            return
         logger.info(
             "Saved %d frequencies. Worst residual %.4g, acceptance %s",
             len(self.omega),

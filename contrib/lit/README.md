@@ -1,4 +1,10 @@
-# Molecular neural Galerkin LIT
+# Molecular LIT
+
+## Broadband CISD spectra
+
+The [molecular benchmark](examples/cisd/README.md) computes a full frequency
+grid from the geometry, without a neural checkpoint. The [method guide](docs/index.md#molecular-spectra-from-singles-and-doubles)
+explains the orbital approximation, optional continuum estimate, and scaling.
 
 ## Static NES-VMC
 

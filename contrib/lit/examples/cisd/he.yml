@@ -1,0 +1,19 @@
+lit:
+  method: cisd
+  axes: z
+  eta: 0.003
+  omega:
+    minimum: 0.75
+    maximum: 1.05
+    points: 1201
+  cisd:
+    system:
+      atoms:
+        - symbol: He
+          coords: [0, 0, 0]
+    basis: aug-cc-pv5z
+    smaller_basis: aug-cc-pvqz
+    cardinal: 5
+    uncontract: true
+    diffuse_layers: 18
+    continuum: true
