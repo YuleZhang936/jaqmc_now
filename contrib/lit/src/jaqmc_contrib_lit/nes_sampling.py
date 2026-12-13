@@ -70,7 +70,7 @@ def atomic_sobol(
 
 
 def molecular_sobol(
-    net: CoulombHamiltonian, rng: np.random.Generator, count: int
+    net: CoulombHamiltonian, rng: np.random.Generator, count: int, *, branches: int = 8
 ) -> tuple[np.ndarray, np.ndarray]:
     """Sample one diffuse electron and compact electrons around random nuclei.
 
@@ -85,11 +85,11 @@ def molecular_sobol(
     )[:count]
     atoms = np.asarray(net.atoms)
     centers = (len(atoms) * u[:, 1 + 3 * n :]).astype(int)
-    rates = 2 * np.asarray(net.charges)[:, None] / 2.0 ** np.arange(8)
-    branch = (8 * n * u[:, 0]).astype(int)
-    diffuse = branch // 8
+    rates = 2 * np.asarray(net.charges)[:, None] / 2.0 ** np.arange(branches)
+    branch = (branches * n * u[:, 0]).astype(int)
+    diffuse = branch // branches
     decay = rates[centers, 0]
-    decay[np.arange(count), diffuse] /= 2.0 ** (branch % 8)
+    decay[np.arange(count), diffuse] /= 2.0 ** (branch % branches)
     radius = gammaincinv(3, np.maximum(u[:, 1 : n + 1], np.finfo(float).eps)) / decay
     cosine = 2 * u[:, n + 1 : 2 * n + 1] - 1
     phi = 2 * np.pi * u[:, 2 * n + 1 : 3 * n + 1]

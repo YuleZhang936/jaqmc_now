@@ -51,11 +51,18 @@ class LITWorkflow(Workflow):
             if cfg.ground.checkpoint_path or cfg.ground.energy is not None:
                 raise ValueError("CISD infers the ground from lit.cisd.system")
             return
-        if cfg.method == "neural_packets":
-            if cfg.ground.checkpoint_path or cfg.ground.energy is not None:
+        if cfg.method in ("neural_packets", "ferminet_packets"):
+            if cfg.method == "ferminet_packets":
+                if not cfg.ground.checkpoint_path:
+                    raise ValueError(
+                        "FermiNet packets require lit.ground.checkpoint_path"
+                    )
+            elif cfg.ground.checkpoint_path or cfg.ground.energy is not None:
                 raise ValueError("Neural packets fit the ground from lit.packet.system")
+            if cfg.packet.ion_checkpoint and not cfg.packet.ion_modes:
+                raise ValueError("Set ion_modes when providing an ion checkpoint")
             if cfg.response.fit_samples < len(self.axes) * (
-                1 + cfg.packet.packet_width
+                1 + cfg.packet.packet_width + cfg.packet.ion_modes
             ):
                 raise ValueError("Too few fit samples for the dipole features")
             return
@@ -156,7 +163,7 @@ class LITWorkflow(Workflow):
                 from jaqmc_contrib_lit.cisd_response import run_cisd
 
                 payload = run_cisd(cfg.cisd, self.omega, self.axes, cfg.eta)
-            elif cfg.method == "neural_packets":
+            elif cfg.method in ("neural_packets", "ferminet_packets"):
                 from jaqmc_contrib_lit.packet_run import run_packets
 
                 payload = run_packets(cfg, self.omega, self.axes, seed)

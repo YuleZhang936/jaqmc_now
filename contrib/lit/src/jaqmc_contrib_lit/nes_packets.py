@@ -3,9 +3,17 @@
 
 """Real-space neural dipole packets with a variational linear readout."""
 
+import logging
+from collections.abc import Callable
+
 import jax
 import jax.numpy as jnp
 import numpy as np
+import optax
+
+from jaqmc_contrib_lit.config import NESConfig, PacketConfig
+
+logger = logging.getLogger(__name__)
 
 
 class PacketNetwork:
@@ -110,14 +118,17 @@ def packet_objective(
     shifts: jax.Array,
     eta: float,
     ridge: float,
+    *,
+    ratio: bool = False,
 ) -> jax.Array:
-    """Minimize minus the mean log of the optimized dipole functional.
+    """Optimize the correction vector or both complementary functionals.
 
     Inputs include quadrature weights to the power one half. The action is
     measured before projection, preserving the full out-of-space defect.
 
     Returns:
-        Negative mean log variational LIT relative to the source norm.
+        Negative mean log normalized lower estimate, or the mean log ratio
+        of upper to lower estimates with the same diagonal regularizer.
     """
     # Center before contraction to resolve narrow peaks in double precision.
     center = shifts.mean()
@@ -127,12 +138,58 @@ def packet_objective(
     k = w.T @ w
     b = values.T @ source
     norm = (source**2).sum(0)
+    dual = w.T @ source
 
     def at(delta: jax.Array) -> jax.Array:
         q = k - delta * (h + h.T) + (delta**2 + eta**2) * s
         q += ridge * jnp.diag(jnp.maximum(jnp.diag(q), 1e-30))
-        coeff = jax.lax.stop_gradient(jnp.linalg.solve(q, b))
-        # Envelope theorem avoids differentiating the optimal linear readout.
-        return ((2 * b - q @ coeff) * coeff).sum(0) / norm
+        rhs = jnp.column_stack((b, dual - delta * b)) if ratio else b
+        coeff = jax.lax.stop_gradient(jnp.linalg.solve(q, rhs))
+        # The envelope theorem applies to both independent extrema.
+        optimum = ((2 * rhs - q @ coeff) * coeff).sum(0)
+        if ratio:
+            lower, reduction = jnp.split(optimum, 2)
+            return eta**2 * lower / (norm - reduction)
+        return optimum / norm
 
     return -jnp.log(jax.vmap(at)(shifts - center)).mean()
+
+
+def optimize_packets(
+    initial: jax.Array,
+    loss: Callable,
+    positions: jax.Array | tuple,
+    opt: NESConfig | PacketConfig,
+) -> tuple[jax.Array, np.ndarray]:
+    """Optimize the hidden features at fixed pilot points.
+
+    Returns:
+        Updated weights and loss at the initial and each updated parameter set.
+
+    Raises:
+        FloatingPointError: The pilot objective is nonfinite.
+    """
+    optimizer = optax.adam(
+        optax.cosine_decay_schedule(opt.packet_rate, opt.packet_steps, alpha=0.05)
+    )
+    state = optimizer.init(initial)
+
+    @jax.jit
+    def update(
+        params: jax.Array, state: optax.OptState, positions: jax.Array | tuple
+    ) -> tuple:
+        value, grad = jax.value_and_grad(loss)(params, positions)
+        updates, state = optimizer.update(grad, state)
+        return optax.apply_updates(params, updates), state, value
+
+    params = initial
+    history = []
+    for step in range(opt.packet_steps):
+        params, state, value = update(params, state, positions)
+        history.append(value)
+        if step == 0 or (step + 1) % 50 == 0:
+            logger.info("Neural packet update %d, loss %.8g", step + 1, value)
+    history.append(jax.jit(loss)(params, positions))
+    if not np.all(np.isfinite(np.asarray(history))):
+        raise FloatingPointError("Unresolved neural packet objective")
+    return params, np.asarray(history)

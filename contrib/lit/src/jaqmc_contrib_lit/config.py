@@ -154,7 +154,11 @@ class PacketConfig:
     """Single-ground real-space neural dipole response.
 
     Args:
-        system: All-electron molecular geometry and spin populations.
+        system: Geometry for a scalar readout. FermiNet uses checkpoint geometry.
+        ion_modes: Additional radial frequencies for each ionic channel.
+        ion_checkpoint: Cation FermiNet for a many-electron residual ion.
+        objective: Maximize the correction-vector lower functional or minimize
+            the log ratio of the upper and lower functionals.
         environment: Couple the active pair to signed nuclear distance moments.
         packet_width: Dipole features per axis. Two thirds seed the scalar layer.
         packet_steps: Adam updates, or zero for the frozen-feature control.
@@ -165,6 +169,9 @@ class PacketConfig:
     """
 
     system: MoleculeConfig = field(default_factory=MoleculeConfig)
+    ion_modes: int = Field(default=0, ge=0)
+    ion_checkpoint: str = ""
+    objective: Literal["lower", "ratio"] = "lower"
     environment: bool = False
     packet_width: int = Field(default=192, ge=3)
     packet_steps: int = Field(default=100, ge=0)
@@ -409,6 +416,7 @@ class LITConfig:
     method: Literal[
         "cisd",
         "neural_packets",
+        "ferminet_packets",
         "nes_vmc",
         "frequency_galerkin",
         "orbital_tangent",

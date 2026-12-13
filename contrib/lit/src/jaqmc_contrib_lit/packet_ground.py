@@ -10,6 +10,8 @@ import jax.numpy as jnp
 import numpy as np
 
 from jaqmc_contrib_lit.config import PacketConfig, ResponseConfig
+from jaqmc_contrib_lit.fermi_packets import FermiPacketFields
+from jaqmc_contrib_lit.ionic import IonicChannels
 from jaqmc_contrib_lit.nes_packets import PacketNetwork
 from jaqmc_contrib_lit.nes_projection import action_ordered_projection, nes_projection
 from jaqmc_contrib_lit.nes_radial import last_row_cofactors
@@ -170,10 +172,30 @@ class PacketFields:
 class PacketPool:
     """One fresh scrambled quadrature per coefficient fit or validation group."""
 
-    fields: PacketFields
+    fields: PacketFields | FermiPacketFields
     opt: ResponseConfig
     rng: np.random.Generator
+    ion: IonicChannels | None = None
+
+    def __post_init__(self) -> None:
+        self.batch = self.fields.fields_batch
+        if self.ion is None:
+            return
+        ion = self.ion
+        fields = self.fields
+        net = fields.net
+        shift = fields.root.energy if isinstance(fields, PacketFields) else 0.0
+
+        def values(x: jax.Array) -> jax.Array:
+            return jnp.concatenate((fields.values(x), ion.evaluate(x, fields.axes)))
+
+        def combined(x: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
+            v, w = net.action(values, x)
+            return v, w - shift * v, net.spin_squared(values, x, v)
+
+        self.batch = jax.jit(jax.vmap(combined))
 
     def draw(self, count: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        x, logq = molecular_sobol(self.fields.net, self.rng, count)
-        return weighted_fields(self.fields.fields_batch, x, logq, self.opt.batch_size)
+        branches = self.ion.branches if self.ion else 8
+        x, logq = molecular_sobol(self.fields.net, self.rng, count, branches=branches)
+        return weighted_fields(self.batch, x, logq, self.opt.batch_size)

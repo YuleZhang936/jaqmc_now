@@ -9,8 +9,12 @@ from time import perf_counter
 import numpy as np
 
 from jaqmc_contrib_lit.config import LITConfig
+from jaqmc_contrib_lit.fermi_packets import FermiPacketFields, FermiPackets
+from jaqmc_contrib_lit.ground import load_ground
+from jaqmc_contrib_lit.ionic import IonicChannels
 from jaqmc_contrib_lit.nes_packet_training import train_packets
 from jaqmc_contrib_lit.nes_run import fit_response, validate
+from jaqmc_contrib_lit.packet_bounds import packet_bounds
 from jaqmc_contrib_lit.packet_ground import PacketFields, PacketHamiltonian, PacketPool
 
 logger = logging.getLogger(__name__)
@@ -19,34 +23,84 @@ logger = logging.getLogger(__name__)
 def run_packets(
     cfg: LITConfig, omega: np.ndarray, axes: tuple[int, ...], seed: int
 ) -> dict:
-    """Return the single-ground response and independent validation measurements."""
+    """Fit the response shared by the frequency grid.
+
+    Returns:
+        Single-ground response and independent validation measurements.
+
+    Raises:
+        ValueError: Fit samples cannot resolve the requested columns.
+    """
     start = perf_counter()
-    net = PacketHamiltonian(cfg.packet, seed)
     rng = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(1,)))
     pilot = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(2,)))
-    root = net.fit_ground(rng, cfg.response)
-    ground_seconds = perf_counter() - start
-    logger.info("Scalar packet ground energy %.9f Ha", root.energy)
     z = omega + 1j * cfg.eta
-    fields = PacketFields(net, root, axes)
-    result = train_packets(fields, z, pilot, cfg.response.batch_size)
+    if cfg.method == "ferminet_packets":
+        ground = load_ground(cfg.ground)
+        parent: FermiPackets | PacketHamiltonian = FermiPackets(
+            ground, cfg.packet, seed
+        )
+    else:
+        parent = PacketHamiltonian(cfg.packet, seed)
+    ion = IonicChannels(parent, cfg.packet) if cfg.packet.ion_modes else None
+    width = 1 + cfg.packet.packet_width
+    if ion:
+        width += ion.count * (1 + int(ion.heterogeneous))
+    if cfg.response.fit_samples < width * len(axes):
+        raise ValueError("Too few fit samples for the response and ion channels")
+    if isinstance(parent, FermiPackets):
+        fermi = parent
+        ground = fermi.ground
+        center = fermi.dipole_center(cfg.response, rng)
+        ground_seconds = perf_counter() - start
+        logger.info("FermiNet ground energy %.9f Ha", ground.energy)
+        response = FermiPacketFields(fermi, center, axes)
+        result = response.train(z, pilot, cfg.response.batch_size)
+        result.update(
+            ground_energy=ground.energy,
+            ground_step=ground.step,
+            response_parameters=np.asarray(fermi.params),
+            source_centers=center,
+        )
+        frozen: FermiPacketFields | PacketFields = response
+    else:
+        net = parent
+        root = net.fit_ground(rng, cfg.response)
+        ground_seconds = perf_counter() - start
+        logger.info("Scalar packet ground energy %.9f Ha", root.energy)
+        fields = PacketFields(net, root, axes)
+        result = train_packets(fields, z, pilot, cfg.response.batch_size)
+        result.update(
+            ground_energy=root.energy,
+            ground_coefficients=root.coefficients,
+            spectator_coefficients=np.asarray(net.core),
+            radial_even=np.asarray(net.radial.even),
+            radial_odd=np.asarray(net.radial.odd),
+            source_centers=root.center,
+        )
+        frozen = fields
+    training_seconds = perf_counter() - start - ground_seconds
+    if ion is not None:
+        ion_rng = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(3,)))
+        result.update(ion.fit(cfg.response, ion_rng, seed, result["ground_energy"], z))
+        logger.info(
+            "Cation energy %.9f Ha, radial cutoff %.1f bohr", ion.energy, ion.radius
+        )
+    pool = PacketPool(frozen, cfg.response, rng, ion)
     result.update(
-        method="neural_packets",
-        electrons=net.spins,
-        ground_energy=root.energy,
-        ground_coefficients=root.coefficients,
-        spectator_coefficients=np.asarray(net.core),
-        radial_even=np.asarray(net.radial.even),
-        radial_odd=np.asarray(net.radial.odd),
-        source_centers=root.center,
+        method=cfg.method,
+        packet_objective=cfg.packet.objective,
+        electrons=pool.fields.net.spins,
         integration="molecular_sobol",
         ground_seconds=ground_seconds,
-        training_seconds=perf_counter() - start - ground_seconds,
+        training_seconds=training_seconds,
+        atoms=np.asarray(parent.atoms),
+        charges=np.asarray(parent.charges),
         rank_tolerance=cfg.packet.rank_tolerance,
         axis_indices=axes,
     )
-    pool = PacketPool(fields, cfg.response, rng)
-    ends = (len(axes) * (1 + cfg.packet.packet_width),)
+    ends = (len(axes) * width,)
     models = fit_response(pool, z, ends, result)
     validate(pool, models, z, result)
+    result.update(packet_bounds(result, z))
     return result

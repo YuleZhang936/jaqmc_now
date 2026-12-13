@@ -3,19 +3,18 @@
 
 """Optimize a shared real-space response across multiple frequency shifts."""
 
-import logging
-
 import jax
 import jax.numpy as jnp
 import numpy as np
-import optax
 
-from jaqmc_contrib_lit.nes_packets import PacketNetwork, packet_objective
+from jaqmc_contrib_lit.nes_packets import (
+    PacketNetwork,
+    optimize_packets,
+    packet_objective,
+)
 from jaqmc_contrib_lit.nes_sampling import NESFields, atomic_sobol, molecular_sobol
 from jaqmc_contrib_lit.packet_ground import PacketFields
 from jaqmc_contrib_lit.sampling import batched
-
-logger = logging.getLogger(__name__)
 
 
 def _pilot(
@@ -56,7 +55,6 @@ def train_packets(
 
     Raises:
         ValueError: The model has no packet network.
-        FloatingPointError: The pilot readout is numerically unresolved.
     """
     net = fields.net
     opt = net.opt
@@ -87,30 +85,10 @@ def train_packets(
             jnp.asarray(shifts),
             float(z[0].imag),
             opt.rank_tolerance,
+            ratio=isinstance(fields, PacketFields)
+            and fields.net.opt.objective == "ratio",
         )
 
-    optimizer = optax.adam(
-        optax.cosine_decay_schedule(opt.packet_rate, opt.packet_steps, alpha=0.05)
-    )
-    state = optimizer.init(initial)
-
-    @jax.jit
-    def update(params: jax.Array, state: optax.OptState, positions: jax.Array) -> tuple:
-        value, grad = jax.value_and_grad(loss)(params, positions)
-        updates, state = optimizer.update(grad, state)
-        return optax.apply_updates(params, updates), state, value
-
-    params = initial
-    history = []
-    positions = jnp.asarray(x)
-    for step in range(opt.packet_steps):
-        params, state, value = update(params, state, positions)
-        history.append(value)
-        if step == 0 or (step + 1) % 50 == 0:
-            logger.info("Neural packet update %d, loss %.8g", step + 1, value)
-    history.append(jax.jit(loss)(params, positions))
-    if not np.all(np.isfinite(np.asarray(history))):
-        raise FloatingPointError("Unresolved neural packet objective")
-    packet.odd = params
-    result.update(packet_loss=np.asarray(history))
+    packet.odd, history = optimize_packets(initial, loss, jnp.asarray(x), opt)
+    result.update(packet_loss=history)
     return result

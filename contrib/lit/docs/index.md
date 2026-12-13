@@ -72,6 +72,112 @@ for the fitted source, and `protocol_passed` checks the joint precision
 criteria. The residual omits the error in the supplied ground and
 source. A good peak match alone cannot certify the full spectrum.
 
+## Electron removal and the residual ion
+
+The axial H₂ example solves for a single two-electron ground state and a
+one-electron ion from geometry. LiH uses separate neutral and cationic
+FermiNet checkpoints. Both examples use the same real-space response
+solver and a grid shared by all channels.
+
+```bash
+d=contrib/lit/examples/closed_shell/all_electron
+jaqmc lit run --yml "$d/../neural_packets/h2.yml" lit.packet.environment=true \
+  lit.packet.ion_modes=192 workflow.save_path=runs/h2_ion
+jaqmc lit run --yml "$d/lih.yml" lit.packet.ion_modes=72 \
+  lit.packet.ion_checkpoint="$d/checkpoints/lih_ion" workflow.save_path=runs/lih_ion
+python "$d/audit.py"
+```
+
+The audit checks the archived curves in
+{ghsrc}`contrib/lit/examples/closed_shell/all_electron`.
+Here `ferminet_packets` restores the system and the neutral wavefunction
+from `lit.ground.checkpoint_path`. This branch uses a real molecular
+FermiNet with isotropic envelopes. The network backbone stays frozen.
+For each electron $i$, $g_{i0}$ is the ground amplitude. For $d>0$,
+$g_{id}$ is determinant $d$ with the exponential envelope removed
+from row $i$ alone. All the other rows depend on the full configuration.
+The trained dipole features are
+
+$$
+ B_{kq}(X)=\sum_i f_{kq}(x_i)\sum_d a_{kd}g_{id}(X).
+$$
+
+Both $a$ and the coordinate network $f$ train. On pilot samples the
+product rule reuses $g$, $Hg$ and $\nabla_i g$ via
+$H(gf)=fHg-g\Delta_i f/2-\nabla_i g\cdot\nabla_i f$.
+The independent fits and validation differentiate the full products.
+
+### Long-range motion
+
+For either single-ground method, `lit.packet.ion_modes` adds $M$ radial
+modes per channel after neural training. The default is zero.
+The solver antisymmetrizes a product of the ion amplitude on the
+remaining electrons and a free radial feature on electron $i$. For
+a closed shell, the removal signs alternate in each spin block. Removing
+an up electron exchanges the surviving spin blocks in the cation input.
+The cation needs the same nuclear ordering, positions and charges, with
+one fewer down electron. For more than two electrons,
+`lit.packet.ion_checkpoint` supplies this FermiNet. Two-electron parents
+fit the one-electron ion directly. A one-electron parent leaves the bare
+nuclei. Other open-shell parents are unsupported for this option.
+
+Let $C$ be the center of nuclear charge, $d=\sqrt{1+|x_i-C|^2}$ in
+atomic units and $I=E_{N-1}-E_0$. The band determines
+$k_{\max}=\sqrt{2\max(0,\omega_{\max}-I)}+0.1$ and $R=\pi M/k_{\max}$.
+The $j$th radial factor for $1\leq j\leq M$ is
+
+$$
+ \frac{\sin(j\pi d/R)}{d}\max(0,1-(d/R)^8)^3 .
+$$
+
+It multiplies $(x_i-C)_q/d$ and, when the mean nuclear position differs
+from $C$, an additional channel uses that displacement along $q$.
+The full Coulomb Hamiltonian acts on all electrons in the combined
+space. The proposal extends its radial mixture to cover the cutoff and
+marginalizes over the diffuse electron, nucleus and decay rate. These
+features describe only one residual ion. Excited cations and multiple
+ionization can require further independent channels.
+
+### Complementary response estimates
+
+For a fixed ground, write $D=H-E_0-\omega$ and $Q=D^2+\eta^2$.
+For real trial functions $u$ and $y$, the exact inner products satisfy
+
+$$
+ \ell(u)=2\langle\Phi,u\rangle-\|Du\|^2-\eta^2\|u\|^2
+ \leq \langle\Phi,Q^{-1}\Phi\rangle \leq
+ U(y)=\|y\|^2+\|Dy-\Phi\|^2/\eta^2 .
+$$
+
+Completing the squares gives the optimizers $u=Q^{-1}\Phi$ and
+$y=Q^{-1}D\Phi$. Self-adjointness gives the exact identity
+
+$$
+ \eta^2[U(y)-\ell(u)]
+ =\|(D-i\eta)(y+i\eta u)-\Phi\|^2.
+$$
+
+`lit.packet.objective=lower` retains the default training criterion.
+`ratio` minimizes the mean log ratio $U/\ell$ with a diagonal regularizer
+on the pilot. The pooled fit solves both stationary equations in the
+retained basis with a common Cholesky factor per frequency. Each
+independent group measures the frozen pair. With $T=B^\top(H-E_0)B$
+on that group, the recorded `variational_skew` equals
+$2y^\top(T^\top-T)u$ in coefficient coordinates. Adding it to
+`variational_upper` minus `variational_lower` recovers the sampled
+squared residual divided by $\eta^2$.
+`variational_by_group` stores these lower, upper and skew estimates
+in that order. Finite quadrature and ground error preclude certified
+bounds on the physical spectrum. The paired residual
+`variational_relative_residual` belongs to a different solution than
+the direct `signed_lit` and `equation_relative_residual`.
+
+For $m$ retained functions, the paired solves cost $O(Fm^3)$ across
+$F$ frequencies. Forming the three matrices costs $O(nm^2)$ for $n$
+samples in an $m$-column space, in addition to evaluating the fields.
+These fixed-size costs give no guarantee on how many samples, channels
+or training steps are needed at fixed accuracy as a molecule grows.
+
 ## Molecular spectra from singles and doubles
 
 The `cisd` method computes the dipole response from the molecular geometry

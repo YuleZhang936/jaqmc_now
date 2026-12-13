@@ -2,6 +2,12 @@
 
 ## Neural response from one ground state
 
+The [residual ion study](examples/closed_shell/all_electron/README.md)
+compares paired electron motion, a trained all-electron FermiNet and
+long-range channels on He, H₂ and LiH. The
+[method guide](docs/index.md#electron-removal-and-the-residual-ion)
+explains the two variational estimates and the independent residual.
+
 The [six-system study](examples/closed_shell/neural_packets/README.md)
 fits the ground from molecular geometry and trains the dipole response
 directly. The [method guide](docs/index.md#one-ground-state-and-a-shared-neural-response)
