@@ -28,7 +28,12 @@ def _pilot(
     ):
         x, logq = atomic_sobol(fields.net, rng, opt.pilot_samples)
     else:
-        x, logq = molecular_sobol(net, rng, opt.pilot_samples)
+        x, logq = molecular_sobol(
+            net,
+            rng,
+            opt.pilot_samples,
+            paired=isinstance(fields, PacketFields) and fields.net.opt.pair_sampling,
+        )
     weight = jnp.asarray(np.exp(-logq[:, None] / 2) / np.sqrt(len(x)))
 
     def fixed(y: jax.Array) -> tuple[jax.Array, jax.Array]:

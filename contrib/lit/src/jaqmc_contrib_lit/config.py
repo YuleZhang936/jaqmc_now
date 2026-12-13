@@ -156,7 +156,11 @@ class PacketConfig:
     Args:
         system: Geometry for a scalar readout. FermiNet uses checkpoint geometry.
         ion_modes: Additional radial frequencies for each ionic channel.
+        ion_width: Short-range neural features coupled to the same ion.
         ion_checkpoint: Cation FermiNet for a many-electron residual ion.
+        pair_checkpoint: Residual dication for a correlated active pair.
+        pair_sampling: Sample a second valence electron opposite to the diffuse spin.
+        cusp: Enforce nuclear and opposite-spin cusp slopes on active pairs.
         objective: Maximize the correction-vector lower functional or minimize
             the log ratio of the upper and lower functionals.
         environment: Couple the active pair to signed nuclear distance moments.
@@ -170,7 +174,11 @@ class PacketConfig:
 
     system: MoleculeConfig = field(default_factory=MoleculeConfig)
     ion_modes: int = Field(default=0, ge=0)
+    ion_width: int = Field(default=0, ge=0)
     ion_checkpoint: str = ""
+    pair_checkpoint: str = ""
+    pair_sampling: bool = False
+    cusp: bool = False
     objective: Literal["lower", "ratio"] = "lower"
     environment: bool = False
     packet_width: int = Field(default=192, ge=3)

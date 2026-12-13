@@ -8,7 +8,7 @@ from time import perf_counter
 
 import numpy as np
 
-from jaqmc_contrib_lit.config import LITConfig
+from jaqmc_contrib_lit.config import GroundStateConfig, LITConfig
 from jaqmc_contrib_lit.fermi_packets import FermiPacketFields, FermiPackets
 from jaqmc_contrib_lit.ground import load_ground
 from jaqmc_contrib_lit.ionic import IonicChannels
@@ -16,6 +16,7 @@ from jaqmc_contrib_lit.nes_packet_training import train_packets
 from jaqmc_contrib_lit.nes_run import fit_response, validate
 from jaqmc_contrib_lit.packet_bounds import packet_bounds
 from jaqmc_contrib_lit.packet_ground import PacketFields, PacketHamiltonian, PacketPool
+from jaqmc_contrib_lit.pair_packets import PairFields
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +46,7 @@ def run_packets(
     ion = IonicChannels(parent, cfg.packet) if cfg.packet.ion_modes else None
     width = 1 + cfg.packet.packet_width
     if ion:
-        width += ion.count * (1 + int(ion.heterogeneous))
+        width += ion.count * (1 + int(ion.heterogeneous)) + ion.width
     if cfg.response.fit_samples < width * len(axes):
         raise ValueError("Too few fit samples for the response and ion channels")
     if isinstance(parent, FermiPackets):
@@ -54,8 +55,17 @@ def run_packets(
         center = fermi.dipole_center(cfg.response, rng)
         ground_seconds = perf_counter() - start
         logger.info("FermiNet ground energy %.9f Ha", ground.energy)
-        response = FermiPacketFields(fermi, center, axes)
+        response: FermiPacketFields
+        if cfg.packet.pair_checkpoint:
+            core = load_ground(
+                GroundStateConfig(checkpoint_path=cfg.packet.pair_checkpoint)
+            )
+            response = PairFields(fermi, center, axes, core)
+        else:
+            response = FermiPacketFields(fermi, center, axes)
         result = response.train(z, pilot, cfg.response.batch_size)
+        if isinstance(response, PairFields):
+            result["pair_energy"] = response.spectator.energy
         result.update(
             ground_energy=ground.energy,
             ground_step=ground.step,
@@ -90,6 +100,8 @@ def run_packets(
     result.update(
         method=cfg.method,
         packet_objective=cfg.packet.objective,
+        pair_sampling=cfg.packet.pair_sampling,
+        cusp=cfg.packet.cusp,
         electrons=pool.fields.net.spins,
         integration="molecular_sobol",
         ground_seconds=ground_seconds,

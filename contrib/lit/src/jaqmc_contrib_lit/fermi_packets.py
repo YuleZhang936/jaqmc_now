@@ -40,11 +40,18 @@ class FermiPackets(MolecularHamiltonian):
         self.radial = PacketNetwork(
             self.atoms,
             self.charges,
-            (1, 0),
+            self.spins if opt.pair_checkpoint else (1, 0),
             opt.packet_width,
             seed,
             environment=opt.environment,
+            cusp=opt.cusp,
         )
+        if opt.pair_checkpoint:
+            # Valence decay is set by the screened charge. Start at unit
+            # inverse length and optimize both exponents with the network.
+            self.radial.scale = jnp.asarray(1.0)
+            self.params = self.radial.odd
+            return
         # Each response unit selects a linear combination of all determinants.
         mix = np.zeros((opt.packet_width, 1 + ground.model.ndets))
         split = len(self.radial.even)
@@ -81,7 +88,9 @@ class FermiPackets(MolecularHamiltonian):
         self, opt: ResponseConfig, rng: np.random.Generator
     ) -> np.ndarray:
         """Return the total electronic position on an independent ground sample."""
-        x, logq = molecular_sobol(self, rng, opt.fit_samples)
+        x, logq = molecular_sobol(
+            self, rng, opt.fit_samples, paired=self.opt.pair_sampling
+        )
         (amp,) = batched(jax.jit(jax.vmap(self.ground.amplitude)), x, opt.batch_size)
         mass = (amp * np.exp(-logq / 2)) ** 2
         return np.average(x.sum(1), axis=0, weights=mass)
@@ -145,14 +154,10 @@ class FermiPacketFields:
         action = (gw * f - 0.5 * gv * lap).sum(0) - cross
         return extra.ravel(), action.ravel()
 
-    def train(self, z: np.ndarray, rng: np.random.Generator, batch_size: int) -> dict:
-        """Return the response training record using cached channel derivatives."""
-        opt = self.net.opt
-        shifts = np.linspace(z[0].real, z[-1].real, opt.packet_shifts)
-        result = dict(packet_initial=np.asarray(self.net.params), packet_omega=shifts)
-        if not opt.packet_steps:
-            return result
-        x, logq = molecular_sobol(self.net, rng, opt.pilot_samples)
+    def pilot(
+        self, x: np.ndarray, logq: np.ndarray, batch_size: int
+    ) -> tuple[jax.Array, jax.Array, tuple]:
+        """Return the source fields and the cached parts of the product rule."""
         v, w, grad = batched(jax.jit(jax.vmap(self.net.channel_fields)), x, batch_size)
         weight = np.exp(-0.5 * logq)
         weight /= np.linalg.norm(v[:, 0, 0] * weight)
@@ -162,6 +167,20 @@ class FermiPacketFields:
         dip = (np.asarray(self.center) - x.sum(1))[:, self.axes]
         source = jnp.asarray(v[:, 0, :1] * dip)
         action = jnp.asarray(w[:, 0, :1] * dip + grad[:, :, 0].sum(1)[:, self.axes])
+
+        return source, action, tuple(map(jnp.asarray, (x, v, w, grad)))
+
+    def train(self, z: np.ndarray, rng: np.random.Generator, batch_size: int) -> dict:
+        """Return the response training record using cached channel derivatives."""
+        opt = self.net.opt
+        shifts = np.linspace(z[0].real, z[-1].real, opt.packet_shifts)
+        result = dict(packet_initial=np.asarray(self.net.params), packet_omega=shifts)
+        if not opt.packet_steps:
+            return result
+        x, logq = molecular_sobol(
+            self.net, rng, opt.pilot_samples, paired=opt.pair_sampling
+        )
+        source, action, samples = self.pilot(x, logq, batch_size)
 
         def loss(p: jax.Array, samples: tuple) -> jax.Array:
             extra, h = jax.lax.map(
@@ -179,7 +198,6 @@ class FermiPacketFields:
                 ratio=opt.objective == "ratio",
             )
 
-        samples = tuple(map(jnp.asarray, (x, v, w, grad)))
         self.net.params, history = optimize_packets(self.net.params, loss, samples, opt)
         result["packet_loss"] = history
         return result

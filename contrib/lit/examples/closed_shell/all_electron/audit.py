@@ -28,6 +28,15 @@ TAGS = [
     "lih_ratio",
     "lih_ext",
 ]
+PAIRS = [
+    "he_cusp",
+    "h2_cusp",
+    "lih_pair",
+    "lih_sample",
+    "lih_cusp",
+    "lih_both",
+    "lih_wide",
+]
 
 
 def control(name: str) -> tuple[np.ndarray, np.ndarray]:
@@ -53,6 +62,7 @@ def collect(root: Path, tag: str) -> None:
         "packet_initial packet_omega packet_loss response_parameters rank_tolerance "
         "fit_samples blind_samples eval_pool_sha256 blind_importance_ess "
         "ion_energy ion_threshold ion_radius ion_momenta ion_coefficients ion_branches "
+        "ion_features pair_energy "
         "pooled_energies pooled_vectors pooled_dipoles stage_names stage_norm "
         "stage_norm_by_group stage_residual stage_residual_by_group signed_lit "
         "signed_lit_standard_error equation_relative_residual in_space_residual "
@@ -65,6 +75,8 @@ def collect(root: Path, tag: str) -> None:
         out["packet_objective"] = np.asarray(
             cfg["lit"]["packet"].get("objective", "lower")
         )
+        for option in ("pair_sampling", "cusp", "ion_width", "packet_width"):
+            out[option] = np.asarray(cfg["lit"]["packet"].get(option, 0))
         if "variational_by_group" in d:
             out.update({k: d[k] for k in d if k.startswith("variational_")})
         else:
@@ -79,12 +91,35 @@ def collect(root: Path, tag: str) -> None:
                 [d[f"blind_{i}_{key}"] for i in range(len(d["ground_validation"]))],
                 axis=0,
             )
+        if "pair_energy" in d:
+            from jaqmc_contrib_lit.packet_bounds import ResponseForms
+
+            rx, ref = control(tag.split("_")[0])
+            first = find_peaks(ref, prominence=10)[0][0]
+            floors = []
+            for i in range(len(d["ground_validation"])):
+                forms = ResponseForms.project(
+                    d["pooled_vectors"],
+                    1,
+                    d[f"blind_{i}_overlap"],
+                    d[f"blind_{i}_action"],
+                    d[f"blind_{i}_squared"],
+                )
+                floor, _ = forms.minimum_residual_at_strength(
+                    rx[first] + 1j * d["eta"], 0, 0.98 * ref[first], 1.02 * ref[first]
+                )
+                floors.append(floor)
+            out["first_control_floor_by_group"] = np.asarray(floors)
     DATA.mkdir(exist_ok=True)
     np.savez_compressed(DATA / f"{tag}.npz", **out)
 
 
-def audit(tag: str) -> None:
-    """Check the independent group reductions and report unshifted grid peaks."""
+def audit(tag: str, *, feasibility: bool = False) -> None:
+    """Check the independent group reductions and report unshifted grid peaks.
+
+    Raises:
+        ValueError: The reconstructed response misses the requested strength.
+    """
     name = tag.split("_")[0]
     with np.load(DATA / f"{tag}.npz") as d:
         x, y = d["omega"], d["signed_lit"][0]
@@ -131,9 +166,51 @@ def audit(tag: str) -> None:
             sum(rho < 0.01),
         )
         print("Peaks, heights, residuals", np.c_[x[peak], y[peak], rho[peak]])
+        if "pair_energy" in d:
+            ess = d["blind_importance_ess"][:, 2 : 2 + int(d["packet_width"])]
+            separate = []
+            for curve in d["stage_norm"][:2, :, 0]:
+                maxima = find_peaks(curve, prominence=10)[0]
+                separate.append(x[maxima[0]] if maxima.size else np.nan)
+            print("Separate first peaks", separate, "median pair ESS", np.median(ess))
+            print("First control minimum by group", d["first_control_floor_by_group"])
+            print("Outside residual", d["out_of_space_residual"][0, peak])
         rx, ref = control(name)
         i = find_peaks(ref, prominence=10)[0][:3]
         print("Control", np.c_[rx[i], ref[i]])
+        if name == "lih":
+            # Compare only coincident frequencies, including the control peak.
+            ix = np.rint((rx - x[0]) / (x[1] - x[0])).astype(int)
+            np.testing.assert_allclose(x[ix], rx)
+            print("Values at control maxima", y[ix[i]])
+            print("Relative L1 on common grid", abs(y[ix] - ref).sum() / ref.sum())
+        if feasibility:
+            from jaqmc_contrib_lit.packet_bounds import ResponseForms
+
+            u = d["pooled_vectors"]
+            forms = ResponseForms.project(u, 1, s, t, k)
+            for index in i:
+                shift = rx[index] + 1j * d["eta"]
+                lo, hi = 0.98 * ref[index], 1.02 * ref[index]
+                floor, coeff = forms.minimum_residual_at_strength(shift, 0, lo, hi)
+                # Verify the witness in the raw basis independently of the
+                # generalized eigenproblem in reduced coordinates.
+                a = u @ coeff
+                b = shift * a
+                b[0] += 1
+                norm2 = np.vdot(a, s @ a).real
+                if not lo * (1 - 1e-6) <= norm2 <= hi * (1 + 1e-6):
+                    raise ValueError("Residual minimizer outside requested interval")
+                defect2 = (np.vdot(a, k @ a) + np.vdot(b, s @ b - 2 * (t @ a))).real
+                np.testing.assert_allclose(
+                    defect2 / s[0, 0], floor**2, rtol=1e-4, atol=1e-6
+                )
+                print(
+                    "Control frequency, strength and minimum residual",
+                    rx[index],
+                    norm2,
+                    floor,
+                )
         if name == "he":
             np.testing.assert_allclose(x, rx)
             err = abs(y / ref - 1)
@@ -149,9 +226,17 @@ def audit(tag: str) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--collect", type=Path)
+    parser.add_argument(
+        "--feasibility",
+        action="store_true",
+        help="Minimize the residual within 2% of each control maximum",
+    )
+    parser.add_argument(
+        "--pairs", action="store_true", help="Audit the correlated pair study"
+    )
     parser.add_argument("tags", nargs="*")
     args = parser.parse_args()
-    for label in args.tags or TAGS:
+    for label in args.tags or (PAIRS if args.pairs else TAGS):
         if args.collect:
             collect(args.collect, label)
-        audit(label)
+        audit(label, feasibility=args.feasibility)

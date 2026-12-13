@@ -24,6 +24,7 @@ class IonicChannels:
         if up != down and parent.ne != 1:
             raise ValueError("Ion channels require one electron or a closed shell")
         self.count = opt.ion_modes
+        self.width = opt.ion_width
         self.center = jnp.average(parent.atoms, weights=parent.charges, axis=0)
         self.polar = parent.atoms.mean(0) - self.center
         self.heterogeneous = bool(jnp.linalg.norm(self.polar) > 1e-10)
@@ -33,6 +34,7 @@ class IonicChannels:
         self.k = jnp.empty(0)
         self.coeff = jnp.empty(0)
         self.branches = 8
+        self.compact: PacketNetwork | None = None
         if parent.ne > 2:
             if not opt.ion_checkpoint:
                 raise ValueError("Provide lit.packet.ion_checkpoint for the cation")
@@ -66,6 +68,16 @@ class IonicChannels:
     ) -> dict:
         """Return the ion state and the radial grid used for all response shifts."""
         parent = self.parent
+        if self.width:
+            self.compact = PacketNetwork(
+                parent.atoms,
+                parent.charges,
+                (1, 0),
+                self.width,
+                seed,
+                environment=True,
+            )
+            self.compact.scale = jnp.asarray(1.0)
         if parent.ne == 1:
             i, j = np.tril_indices(len(parent.atoms), -1)
             self.energy = float(
@@ -111,6 +123,7 @@ class IonicChannels:
             ion_coefficients=np.asarray(self.coeff),
             ion_momenta=np.asarray(self.k),
             ion_branches=self.branches,
+            ion_features=np.asarray(self.compact.odd) if self.compact else np.empty(0),
         )
 
     def spectators(self, x: jax.Array) -> jax.Array:
@@ -128,10 +141,16 @@ class IonicChannels:
         r = x - self.center
         d = jnp.sqrt(1 + (r * r).sum(1))
         window = jnp.maximum(0, 1 - (d / self.radius) ** 8) ** 3
-        envelope = self.spectators(x) * window / d
+        spectator = self.spectators(x)
+        envelope = spectator * window / d
         f = envelope[:, None] * jnp.sin(d[:, None] * self.k)
         p = (r[:, axes] / d[:, None]).T @ f
+        columns = [p.ravel()]
         if self.heterogeneous:
             s = self.polar[axes, None] * f.sum(0)
-            return jnp.concatenate((p.ravel(), s.ravel()))
-        return p.ravel()
+            columns.append(s.ravel())
+        if self.compact is not None:
+            compact = self.compact
+            local = jax.vmap(lambda y: compact.evaluate(y[None], jnp.ones(1), axes))(x)
+            columns.append(spectator @ local)
+        return jnp.concatenate(columns)

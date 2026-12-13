@@ -1,5 +1,9 @@
 # Dipole spectra with a residual ion
 
+The [active-pair study](pairs.md) extends the LiH calculation with a
+correlated dication, compares sampling strategies and measures the minimum
+residual compatible with a prescribed spectral intensity.
+
 The [single-ground solver](../../../docs/index.md#electron-removal-and-the-residual-ion)
 couples short-range neural features to an antisymmetrized product of
 one diffuse electron and a residual ion. No excited-state ensemble,

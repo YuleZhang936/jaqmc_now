@@ -70,26 +70,53 @@ def atomic_sobol(
 
 
 def molecular_sobol(
-    net: CoulombHamiltonian, rng: np.random.Generator, count: int, *, branches: int = 8
+    net: CoulombHamiltonian,
+    rng: np.random.Generator,
+    count: int,
+    *,
+    branches: int = 8,
+    paired: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Sample one diffuse electron and compact electrons around random nuclei.
 
     Returns:
         Positions and the log density marginalized over all nuclei, radial
-        rates and assignments of the diffuse electron.
+        rates and assignments of the diffuse electron. Paired sampling also
+        marginalizes an opposite-spin valence partner.
+
+    Raises:
+        ValueError: Paired sampling requires a nonempty closed shell.
     """
     n = net.ne
+    up, down = net.spins
+    if paired and (up != down or up == 0):
+        raise ValueError("Pair sampling requires a nonempty closed shell")
     seed = int(rng.integers(2**32))
     u = qmc.Sobol(4 * n + 1, scramble=True, seed=seed).random_base2(
         (count - 1).bit_length()
     )[:count]
     atoms = np.asarray(net.atoms)
     centers = (len(atoms) * u[:, 1 + 3 * n :]).astype(int)
-    rates = 2 * np.asarray(net.charges)[:, None] / 2.0 ** np.arange(branches)
-    branch = (branches * n * u[:, 0]).astype(int)
-    diffuse = branch // branches
-    decay = rates[centers, 0]
-    decay[np.arange(count), diffuse] /= 2.0 ** (branch % branches)
+    charges = np.asarray(net.charges)
+    rates = 2 * charges[:, None] / 2.0 ** np.arange(branches)
+    # The branch index samples all role assignments and radial scales.
+    branch = (branches * n * (up if paired else 1) * u[:, 0]).astype(int)
+    diffuse = (branch // branches) % n
+    rows = np.arange(count)
+    if paired:
+        core_weights = charges**2 / (charges**2).sum()
+        choices = u[:, 1 + 3 * n :]
+        core_centers = np.searchsorted(core_weights.cumsum()[:-1], choices)
+        partner = (1 - diffuse // up) * up + branch // (n * branches)
+        core_centers[rows, partner] = (choices[rows, partner] * len(atoms)).astype(int)
+        core_centers[rows, diffuse] = centers[rows, diffuse]
+        centers = core_centers
+        decay = rates[centers, 0]
+        decay[rows, partner] = 1.5
+        decay[rows, diffuse] = 2.0 / 2.0 ** (branch % branches)
+    else:
+        decay = rates[centers, 0]
+        decay[rows, diffuse] /= 2.0 ** (branch % branches)
     radius = gammaincinv(3, np.maximum(u[:, 1 : n + 1], np.finfo(float).eps)) / decay
     cosine = 2 * u[:, n + 1 : 2 * n + 1] - 1
     phi = 2 * np.pi * u[:, 2 * n + 1 : 3 * n + 1]
@@ -101,6 +128,27 @@ def molecular_sobol(
     for start in range(0, count, 8192):
         sl = slice(start, start + 8192)
         d = np.linalg.norm(x[sl, :, None] - atoms, axis=-1)
+        if paired:
+            core_rate = 2 * charges
+            core = logsumexp(
+                np.log(core_weights * core_rate**3 / (8 * np.pi)) - d * core_rate,
+                axis=-1,
+            )
+            val = logsumexp(-1.5 * d, axis=-1) + np.log(
+                1.5**3 / (8 * np.pi * len(atoms))
+            )
+            tail_rate = 2.0 / 2.0 ** np.arange(branches)
+            tail = logsumexp(
+                3 * np.log(tail_rate) - d[..., None] * tail_rate, axis=(-2, -1)
+            ) - np.log(8 * np.pi * len(atoms) * branches)
+            broad = logsumexp((tail - core).reshape(-1, 2, up), axis=-1)
+            compact = logsumexp((val - core).reshape(-1, 2, up), axis=-1)
+            logq[sl] = (
+                core.sum(1)
+                + logsumexp(broad + compact[:, ::-1], axis=1)
+                - np.log(2 * up**2)
+            )
+            continue
         logp = 3 * np.log(rates) - d[..., None] * rates - np.log(8 * np.pi)
         core = logsumexp(logp[..., 0], axis=-1) - np.log(len(atoms))
         tail = logsumexp(logp, axis=(-2, -1)) - np.log(rates.size)

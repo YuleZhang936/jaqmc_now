@@ -114,7 +114,7 @@ def test_cached_ferminet_action_and_spin_antisymmetry() -> None:
 def test_residual_ion_and_charge_consistency() -> None:
     with jax.enable_x64():
         h = CoulombHamiltonian((1, 1), jnp.zeros((1, 3)), jnp.array([2.0]))
-        opt = PacketConfig(ion_modes=12)
+        opt = PacketConfig(ion_modes=12, ion_width=8)
         ion = IonicChannels(h, opt)
         result = ion.fit(
             ResponseConfig(fit_samples=8192),
@@ -128,6 +128,42 @@ def test_residual_ion_and_charge_consistency() -> None:
         axes = jnp.array([2])
         np.testing.assert_allclose(ion.evaluate(x, axes), ion.evaluate(x[::-1], axes))
         far = x.at[:, 2].set(2 * ion.radius)
-        np.testing.assert_allclose(ion.evaluate(far, axes), 0)
+        assert ion.evaluate(x, axes).shape == (20,)
+        assert np.linalg.norm(ion.evaluate(x, axes)[12:]) > 0
+        np.testing.assert_allclose(ion.evaluate(far, axes)[:12], 0)
         with pytest.raises(ValueError, match="ion_checkpoint"):
             IonicChannels(CoulombHamiltonian((2, 2), h.atoms, jnp.array([4.0])), opt)
+
+
+@pytest.mark.parametrize(("lower", "upper"), [(1e-5, 1e-3), (1e-5, 1e4), (30.0, 31.0)])
+def test_constrained_residual_has_a_global_certificate(
+    lower: float, upper: float
+) -> None:
+    rng = np.random.default_rng(1)
+    v, w = rng.normal(size=(2, 13, 6))
+    z = 0.6 + 0.1j
+    forms = ResponseForms.project(np.eye(6), 1, v.T @ v, v.T @ w, w.T @ w)
+    rho, c = forms.minimum_residual_at_strength(z, 0, lower, upper)
+    a = w - z * v
+    r = a @ c - v[:, 0]
+    norm2 = np.linalg.norm(v @ c) ** 2
+    assert lower - 1e-10 <= norm2 <= upper + 1e-10
+    np.testing.assert_allclose(
+        rho, np.linalg.norm(r) / np.linalg.norm(v[:, 0]), rtol=1e-11
+    )
+    # Complementarity and a PSD Lagrangian Hessian certify global optimality.
+    mu = -np.vdot(a @ c, r).real / norm2
+    assert abs(mu) < 1e-9 or norm2 == pytest.approx(upper if mu > 0 else lower)
+    np.testing.assert_allclose(a.conj().T @ r + mu * forms.overlap @ c, 0, atol=1e-9)
+    assert np.linalg.eigvalsh(a.conj().T @ a + mu * forms.overlap)[0] >= -1e-10
+
+
+def test_dark_lowest_mode_completes_the_response_norm() -> None:
+    v = np.eye(3)
+    w = np.diag([2.0, 1.0, 1.0])
+    forms = ResponseForms.project(v, 1, v, w, w @ w)
+    z = 1 + 0.5j
+    rho, c = forms.minimum_residual_at_strength(z, 0, 3.0, 4.0)
+    np.testing.assert_allclose(np.vdot(c, c), 3.0)
+    np.testing.assert_allclose(c[0], 1 + 0.5j)
+    np.testing.assert_allclose(rho, np.linalg.norm((w - z * v) @ c - v[:, 0]))

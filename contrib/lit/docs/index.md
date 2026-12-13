@@ -138,6 +138,63 @@ marginalizes over the diffuse electron, nucleus and decay rate. These
 features describe only one residual ion. Excited cations and multiple
 ionization can require further independent channels.
 
+### Correlated active pairs
+
+For a closed shell with at least four electrons, the dication checkpoint
+couples an active up and down electron to a correlated spectator state.
+The example uses the same fixed nuclei in all three charge sectors.
+
+```bash
+d=contrib/lit/examples/closed_shell/all_electron
+jaqmc lit run --yml "$d/lih.yml" \
+  lit.packet.pair_checkpoint="$d/checkpoints/lih_dication" \
+  lit.packet.pair_sampling=true lit.packet.ion_modes=72 \
+  lit.packet.ion_checkpoint="$d/checkpoints/lih_ion" \
+  lit.packet.ion_width=96 workflow.save_path=runs/lih_pair_channels
+python "$d/audit.py" --pairs --feasibility
+```
+
+With `lit.method=ferminet_packets`, `lit.packet.pair_checkpoint` replaces
+the single-row dipole features by
+
+$$
+ B_{kq}(X)=\sum_{i\in\uparrow,j\in\downarrow}(-1)^{i+j}
+ G_{N-2}(X_{\widehat{ij}})\,
+ [f_{kq}(x_i,x_j)+f_{kq}(x_j,x_i)] .
+$$
+
+The indices count from zero within each spin block. The neutral network
+still gives the source and $E_0$. The dication supplies the signed
+spectator amplitudes. Since the factors in each product act on disjoint
+coordinates, its action is $f(H-E_0)G_{N-2}-G_{N-2}(\Delta_i+\Delta_j)f/2$.
+The first term includes the entire neutral potential. Training caches
+these spectator actions. Independent fits differentiate the complete
+products. The pair network starts at a unit radial scale in bohr and
+trains its decay rates. A single shared spectator cannot describe all
+changes in the core conditional on the active pair.
+
+`lit.packet.ion_width` adds a short-range sine layer to the long-range
+modes of the singly charged ion. The extra hidden weights are fixed.
+The pooled response fit determines their linear coefficients together
+with all other columns. `lit.packet.cusp` independently selects a
+short-range factor for the active network. It replaces each nuclear
+distance $r$ in the trainable layer by $r-r/(1+Zr)$ and adds
+$-Zr/(1+Zr)$ to the log amplitude. The opposite-spin distance uses
+$r-r/(1+r)$ and contributes $r/[2(1+r)]$ to the log amplitude.
+These constraints apply to the active features alone. The default is
+off because improved slopes need not reduce the integrated residual.
+
+`lit.packet.pair_sampling` selects a closed-shell importance density for
+the molecular samples. One diffuse electron has a random spin and its
+valence partner the opposite spin. Both choose nuclei uniformly. A
+normalized exponential density $\alpha^3 e^{-\alpha r}/(8\pi)$ has
+rate $2/2^j$ for the diffuse electron, with a uniform radial branch $j$,
+and 1.5 for the partner in atomic units. Each remaining electron uses
+rate $2Z_A$ around a nucleus drawn with probability proportional to
+$Z_A^2$. The weight sums over all assignments and scales. This changes
+the pilot, fits and validation together. The archived comparisons are in
+{ghsrc}`contrib/lit/examples/closed_shell/all_electron/pairs.md`.
+
 ### Complementary response estimates
 
 For a fixed ground, write $D=H-E_0-\omega$ and $Q=D^2+\eta^2$.
@@ -177,6 +234,32 @@ $F$ frequencies. Forming the three matrices costs $O(nm^2)$ for $n$
 samples in an $m$-column space, in addition to evaluating the fields.
 These fixed-size costs give no guarantee on how many samples, channels
 or training steps are needed at fixed accuracy as a molecule grows.
+
+### Minimum residual at a specified intensity
+
+The optional `--feasibility` audit asks how small the residual could be
+with arbitrary complex coefficients in the retained space, subject to
+$L_{\min}\le c^\dagger S c\le L_{\max}$. On the mean validation
+quadrature define $W=(H-E_0-z)B$, $S=B^\dagger B$, $G=W^\dagger W$ and
+$b=W^\dagger\Phi$. Solve $G V=S V\Lambda$ with $V^\dagger S V=I$.
+In these coordinates the unconstrained minimizer is
+$y=\Lambda^{-1}V^\dagger b$. If its squared norm falls outside the
+interval, the nearest endpoint sets the target squared norm. The
+solution satisfies
+
+$$
+ (\Lambda+\mu I)y=V^\dagger b,\qquad
+ \mu\geq-\lambda_{\min},\qquad c=Vy .
+$$
+
+The shift is nonnegative at the upper boundary and nonpositive at the
+lower boundary. The shifted matrix is positive semidefinite, which
+certifies global minimality. If the source misses the lowest eigenspace
+and the shift reaches $-\lambda_{\min}$, a component in that eigenspace
+completes the norm. The audit checks the witness in the original basis.
+It uses the control curve only for this diagnostic. The result is a
+limit for the sampled span and metric. It is neither an independent
+prediction nor a bound on exact continuum data.
 
 ## Molecular spectra from singles and doubles
 

@@ -28,8 +28,11 @@ class PacketNetwork:
         seed: int,
         *,
         environment: bool = False,
+        cusp: bool = False,
     ) -> None:
         self.atoms = atoms
+        self.charges = charges
+        self.cusp = cusp
         self.weights = charges / charges.sum()
         self.center = self.weights @ atoms
         self.scale = self.weights @ charges
@@ -77,14 +80,27 @@ class PacketNetwork:
         if params is not None:
             p = params
         distance = jnp.linalg.norm(x[:, None] - self.atoms, axis=2)
+        log_cusp = jnp.zeros(len(x))
+        if self.cusp:
+            # The trainable layer sees only distances with zero radial slope
+            # at contact. The fixed short-range factor carries the full slope.
+            short = distance / (1 + self.charges * distance)
+            log_cusp = -(short @ self.charges)
+            distance = distance - short
         mean = distance @ self.weights
         radius = self.scale * mean[:, None]
         outer = radius[self.i]
         phase = p[:, 0] + outer * p[:, 1]
         decay = outer * jnp.exp(p[:, 4])
+        decay -= log_cusp[self.i, None]
         if self.paired:
             inner = radius[self.j]
-            pair = self.scale * jnp.linalg.norm(x[self.i] - x[self.j], axis=1)
+            pair = jnp.linalg.norm(x[self.i] - x[self.j], axis=1)
+            if self.cusp:
+                short_pair = pair / (1 + pair)
+                pair = pair - short_pair
+                decay -= log_cusp[self.j, None] + 0.5 * short_pair[:, None]
+            pair *= self.scale
             phase += inner * p[:, 2] + pair[:, None] * p[:, 3]
             decay += inner * jnp.exp(p[:, 5])
             minors = jnp.tile(minors, 2)

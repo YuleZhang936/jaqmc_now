@@ -52,24 +52,36 @@ class LITWorkflow(Workflow):
                 raise ValueError("CISD infers the ground from lit.cisd.system")
             return
         if cfg.method in ("neural_packets", "ferminet_packets"):
-            if cfg.method == "ferminet_packets":
-                if not cfg.ground.checkpoint_path:
-                    raise ValueError(
-                        "FermiNet packets require lit.ground.checkpoint_path"
-                    )
-            elif cfg.ground.checkpoint_path or cfg.ground.energy is not None:
-                raise ValueError("Neural packets fit the ground from lit.packet.system")
-            if cfg.packet.ion_checkpoint and not cfg.packet.ion_modes:
-                raise ValueError("Set ion_modes when providing an ion checkpoint")
-            if cfg.response.fit_samples < len(self.axes) * (
-                1 + cfg.packet.packet_width + cfg.packet.ion_modes
-            ):
-                raise ValueError("Too few fit samples for the dipole features")
+            self._validate_packets()
             return
         if cfg.method == "nes_vmc":
             self._validate_nes()
             return
         self._validate_response()
+
+    def _validate_packets(self) -> None:
+        cfg = self.lit_config
+        if cfg.method == "ferminet_packets":
+            if not cfg.ground.checkpoint_path:
+                raise ValueError("FermiNet packets require lit.ground.checkpoint_path")
+        elif cfg.ground.checkpoint_path or cfg.ground.energy is not None:
+            raise ValueError("Neural packets fit the ground from lit.packet.system")
+        if (
+            cfg.packet.ion_checkpoint or cfg.packet.ion_width
+        ) and not cfg.packet.ion_modes:
+            raise ValueError("Set ion_modes to enable the ionic channel")
+        if cfg.packet.pair_checkpoint and cfg.method != "ferminet_packets":
+            raise ValueError("A dication requires a neutral FermiNet")
+        if (
+            cfg.packet.cusp
+            and cfg.method == "ferminet_packets"
+            and not cfg.packet.pair_checkpoint
+        ):
+            raise ValueError("Cusp constraints require an active pair")
+        if cfg.response.fit_samples < len(self.axes) * (
+            1 + cfg.packet.packet_width + cfg.packet.ion_modes + cfg.packet.ion_width
+        ):
+            raise ValueError("Too few fit samples for the dipole features")
 
     def _validate_response(self) -> None:
         cfg = self.lit_config

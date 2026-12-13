@@ -53,6 +53,7 @@ class PacketHamiltonian(CoulombHamiltonian):
             opt.packet_width,
             seed,
             environment=opt.environment,
+            cusp=opt.cusp,
         )
         self.core = jnp.empty((0, 0))
 
@@ -113,7 +114,9 @@ class PacketHamiltonian(CoulombHamiltonian):
             Lowest action-ordered Ritz state and its total electronic position.
         """
         self.fit_core(rng, opt)
-        x, logq = molecular_sobol(self, rng, opt.fit_samples)
+        x, logq = molecular_sobol(
+            self, rng, opt.fit_samples, paired=self.opt.pair_sampling
+        )
 
         def fields(y: jax.Array) -> tuple[jax.Array, jax.Array]:
             return self.action(self.scalar, y)
@@ -197,5 +200,11 @@ class PacketPool:
 
     def draw(self, count: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         branches = self.ion.branches if self.ion else 8
-        x, logq = molecular_sobol(self.fields.net, self.rng, count, branches=branches)
+        x, logq = molecular_sobol(
+            self.fields.net,
+            self.rng,
+            count,
+            branches=branches,
+            paired=self.fields.net.opt.pair_sampling,
+        )
         return weighted_fields(self.batch, x, logq, self.opt.batch_size)
