@@ -73,6 +73,10 @@ The preset specifies 50,000 updates and 20,480 joint walkers for a fresh
 training run without overrides. The [method guide](../../docs/index.md#second-order-screening)
 describes the screening cost, archive keys and held-out residuals.
 
+The [isolated peak example](../../docs/index.md#resolving-an-isolated-peak)
+uses this checkpoint with singlet and odd parity projection, folded
+spectrum selection and scrambled Sobol integration.
+
 ## Compare singlet and odd-parity response spaces
 
 With a saved ten-state network the same calculation can be repeated

@@ -9,6 +9,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from scipy import linalg
+from scipy.special import gammaincinv
+from scipy.stats import qmc
 
 from jaqmc_contrib_lit.config import ResponseConfig
 from jaqmc_contrib_lit.nes import NESNetwork
@@ -32,6 +34,35 @@ class GroundRoot:
     condition: float
 
 
+def atomic_sobol(
+    net: NESNetwork, rng: np.random.Generator, count: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Integrate two-electron atoms with a scrambled core and diffuse mixture.
+
+    Returns:
+        Electron positions and the log of the full exchange-symmetric density.
+    """
+    seed = int(rng.integers(2**32))
+    u = qmc.Sobol(7, scramble=True, seed=seed).random_base2((count - 1).bit_length())
+    u = u[:count]
+    # A normalized spatial exponential has a Gamma(3) radial distribution.
+    rates = 2 * float(net.charges[0]) / np.array([1.0, 2.0, 4.0, 8.0])
+    branch = (8 * u[:, 0]).astype(int)
+    decay = np.column_stack((np.full(count, rates[0]), rates[branch % 4]))
+    radius = gammaincinv(3, np.maximum(u[:, 1:3], np.finfo(float).eps)) / decay
+    radius[branch >= 4] = radius[branch >= 4, ::-1]
+    cosine = 2 * u[:, 3:5] - 1
+    phi = 2 * np.pi * u[:, 5:]
+    sine = np.sqrt(1 - cosine**2)
+    unit = np.stack((sine * np.cos(phi), sine * np.sin(phi), cosine), axis=-1)
+    x = radius[:, :, None] * unit + np.asarray(net.atoms[0])
+    density = rates**3 * np.exp(-radius[:, :, None] * rates) / (8 * np.pi)
+    core = density[:, :, 0]
+    diffuse = density.mean(axis=2)
+    logq = np.log((core[:, 0] * diffuse[:, 1] + core[:, 1] * diffuse[:, 0]) / 2)
+    return x, logq
+
+
 def infer_ground(
     net: NESNetwork,
     p: dict,
@@ -39,7 +70,7 @@ def infer_ground(
     guide: Guide,
     rng: np.random.Generator,
 ) -> GroundRoot:
-    """Infer the lowest physical root of the target spin from the raw state mixture.
+    """Infer the lowest physical root of the target spin in the ground sector.
 
     Returns:
         Physical ground coefficients, dipole center and root diagnostics.
@@ -63,16 +94,19 @@ def infer_ground(
         v, w = net.action(psi, x)
         return v, w, net.spin_squared(psi, x, v)
 
-    chains = Chains(guide, rng, opt.chains)
-    chains.x = initial_positions(net, rng, opt.chains)
-    x, logq = chains.draw(
-        Density(np.zeros(3), np.ones(net.opt.states)),
-        guide,
-        p,
-        metropolis_kernel(target),
-        opt.fit_samples,
-        opt,
-    )
+    if net.opt.integration == "atomic_sobol":
+        x, logq = atomic_sobol(net, rng, opt.fit_samples)
+    else:
+        chains = Chains(guide, rng, opt.chains)
+        chains.x = initial_positions(net, rng, opt.chains)
+        x, logq = chains.draw(
+            Density(np.zeros(3), np.ones(net.opt.states)),
+            guide,
+            p,
+            metropolis_kernel(target),
+            opt.fit_samples,
+            opt,
+        )
     scale = np.exp(-logq[:, None] / 2) / np.sqrt(len(x))
     v, w, spin = (
         col * scale for col in batched(jax.jit(jax.vmap(fields)), x, opt.batch_size)
@@ -151,7 +185,7 @@ class NESFields:
 
 
 class NESPool:
-    """One fixed mixture shared by independent integration and validation chains."""
+    """One fixed mixture shared by independent integration and validation draws."""
 
     def __init__(
         self,
@@ -166,6 +200,9 @@ class NESPool:
         self.opt = opt
         self.guide = guide
         self.rng = rng
+        self.density: Density | None = None
+        if fields.net.opt.integration == "atomic_sobol":
+            return
         x = guide.sample(rng, opt.presamples)
         values = (
             jax.jit(jax.vmap(fields.pilot_values)) if pilot else fields.values_batch
@@ -199,6 +236,8 @@ class NESPool:
     def positions(self, count: int) -> tuple[np.ndarray, np.ndarray]:
         """Return fresh configurations and their actual unnormalized log density."""
         opt = self.opt
+        if self.density is None:
+            return atomic_sobol(self.fields.net, self.rng, count)
         chains = Chains(
             self.guide, np.random.default_rng(self.rng.integers(2**63)), opt.chains
         )

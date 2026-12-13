@@ -40,7 +40,7 @@ target spin. The determinant ensemble follows
 The workflow saves the frozen parameters and trace history in
 `nes_network.npz`. Setting `lit.nes.checkpoint` to this file repeats the
 physical inference and response integration with the saved network.
-A fresh ensemble with density proportional to $\sum_a|\psi_a|^2$
+By default a fresh ensemble with density proportional to $\sum_a|\psi_a|^2$
 estimates the physical Hamiltonian, overlap and spin matrices.
 The lowest root with $\langle S^2\rangle$ within $S+1$ of $S(S+1)$
 defines $g$ and $E_0$. The archived spin and variance diagnostics
@@ -70,8 +70,8 @@ the response uses $(1-I_R)P_s/2$. The exact dipole center is $2R$,
 so each source $(2R_q-r_{1q}-r_{2q})g$ is odd. This projection fixes
 spin and parity and leaves the orbital angular momentum unrestricted.
 
-The spin penalty still applies only during training. Inference draws
-from the original state mixture and solves for the physical ground in
+The spin penalty still applies only during training. Default inference
+samples the original state mixture and solves for the physical ground in
 the projected span, dropping numerically null overlap directions.
 `raw_energies` and `raw_spins` describe this ground sector and may
 have fewer entries than the checkpoint has states. The response-sector
@@ -97,7 +97,7 @@ recover the raw states. Their overlap determines the retained rank.
 
 The full coordinate Laplacian acts on each column, including the term
 $(D_q-\langle D_q\rangle)(H-E_0)g$ in the source action.
-The integration density combines the ground, the mean of the scaled
+The default integration density combines the ground, the mean of the scaled
 squared column amplitudes, and a normalized guide covering nuclei,
 electron pairs and diffuse regions. All columns use the same draw and
 inverse square root density weight. The ground norm fixes the common
@@ -174,7 +174,7 @@ row weights recovers the corresponding first derivative. This identity
 also holds at nodes. For ten-state He the bias-inclusive dictionary has
 1,300 first derivatives, 42,250 second derivatives and one $z$ source.
 
-The pilot density combines the ground, the source mean, the original
+The default pilot density combines the ground, the source mean, the original
 state mean and the positive diffuse guide, with individual norm scales.
 On `lit.nes.pilot_samples` fresh configurations the implementation forms
 the column-normalized graph matrix $[V; W/E_*]$ with $E_*=1$ Ha, where
@@ -189,12 +189,12 @@ the He cache takes about 5.7 GB in double precision before device copies
 and workspace. No square matrix of all 43,551 columns is allocated.
 
 The default ten-state prefixes are `[512, 1024, 2048]`. An empty list
-disables second derivatives. The largest selected set defines one new
-integration density shared by all prefixes. Both independent fits use
+disables second derivatives. For Markov chains the largest selected set
+defines the density shared by all prefixes. Both independent fits use
 the same selected columns. In each fit the first-order space is truncated
 first. Each new block is projected against the retained span, normalized
 and truncated separately. The smaller spaces are therefore nested even
-when overlap truncation removes directions. Each prefix gets one
+when overlap truncation removes directions. By default each prefix gets one
 diagonalization per fit for the entire frequency grid.
 
 The archive records `second_indices` in pivot order, with zero-based state,
@@ -208,6 +208,70 @@ results use prefixes such as `first_fit` and `second_512_fit`. All fits
 of one sample pool share leading submatrices of its archived overlap
 and action matrices. Spectra, spin diagnostics and held-out residuals
 are available for every stage.
+
+### Resolving an isolated peak
+
+A frozen ten-state He checkpoint supports a calculation limited to the
+first dipole line. The following example uses the 0.750 to 0.810 Ha window
+and the original half-width of 0.003 Ha. It requires no reference spectrum.
+
+```bash
+jaqmc lit run --yml contrib/lit/examples/he/config/nes_second.yml \
+  lit.nes.checkpoint=runs/he_nes_second/nes_network.npz \
+  lit.nes.projection=singlet_odd lit.nes.integration=atomic_sobol \
+  lit.nes.folded_spectrum=true 'lit.nes.diagnostic_omega=[]' \
+  lit.omega.minimum=0.75 lit.omega.maximum=0.81 lit.omega.points=241 \
+  workflow.save_path=runs/he_nes_peak
+```
+
+With finite samples, a reliable action on a near eigenstate can coexist
+with large errors in the reverse matrix elements of high-variance
+derivatives. Symmetrizing both estimates gives them equal influence.
+The [VMC linear method](https://doi.org/10.1063/1.2437215) discusses
+this sampling issue. The optional filter uses the
+[folded spectrum](https://doi.org/10.1021/acs.jctc.3c01378) to restrict
+the final Hermitian solve.
+
+Let $V$ and $W$ denote the weighted columns and their $H-E_0$ actions.
+For grid midpoint $c$ and half-span $b$, each overlap-truncated parent
+basis $U$ satisfies $U^T V^T V U=I$. The filter retains eigenvectors
+with eigenvalues at most $b^2$ in
+
+$$
+U^T (W-cV)^T(W-cV) U .
+$$
+
+This criterion includes the action outside the parent span. A normalized
+mode must have a sum of energy variance and squared detuning no larger
+than $b^2$. The selected span and all original sources undergo a joint
+Rayleigh-Ritz solve with the physical Hamiltonian. The pole positions
+come from that solve. The Lorentz half-width $\eta$ enters the response
+after selection. If no mode survives, a warning identifies the source-only
+result. Each prefix is filtered independently, so the final small spaces
+need not be nested. Window selection can bias a line near a boundary.
+Checking shifted windows and the independent residual remains important.
+This procedure targets an isolated line and gives no accuracy guarantee
+for other frequencies or the full driven equation.
+
+With `lit.nes.folded_spectrum=true`, the grid must span a nonzero interval.
+Each prefix has `fit`, `refit` and `pooled` stages. Equal-sized fitting
+pools contribute equally to the pooled overlap, action and shifted Gram
+matrices before truncation. The archive stores `folded_center`,
+`folded_half_width`, the `*_shifted_gram` matrices, `*_parent_rank` and
+the selected `*_folded_values` in squared Hartree. The last pooled
+model supplies `signed_lit` from the independent validation groups.
+The acceptance test checks all three final models. The two separate
+fits measure sensitivity to matrix sampling.
+
+For two-electron atoms, `lit.nes.integration=atomic_sobol` uses a fresh
+scrambled Sobol sequence for ground inference, the screening pilot,
+each fit and each validation group. A random electron has density
+$p_a(\mathbf r)=a^3\exp(-a|\mathbf r-\mathbf R|)/(8\pi)$ with $a=2Z$.
+The other uses an equal mixture of rates $a$, $a/2$, $a/4$ and $a/8$.
+Weights use the full density averaged over both electron assignments.
+Powers of two preserve Sobol balance. Markov-chain settings and
+`tail_weight` only affect the default `mcmc` integration. Static training
+uses the same determinant ensemble in both cases.
 
 ### Independent checks
 
@@ -228,8 +292,8 @@ $V=B/\sqrt{\Pi}$, $W=AB/\sqrt{\Pi}$, the independent check measures
 $\|Wc-V(zc+e_q)\|/\|Ve_q\|$. Near cancellation the live calculation
 evaluates the residual directly on the weighted fields.
 `stage_norm` and `stage_residual` have axes fit, frequency and polarization.
-`signed_lit` exposes the second fit's independently measured norm to the
-inversion workflow. Group errors are conditional on fixed fit coefficients.
+By default `signed_lit` exposes the second fit's independently measured
+norm to the inversion workflow. Group errors are conditional on fixed fit coefficients.
 The two fits reveal additional variation from matrix sampling.
 
 `independent_metric` evaluates the first fit's Ritz overlap in the second

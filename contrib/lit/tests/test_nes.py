@@ -11,11 +11,17 @@ from jaqmc_contrib_lit.config import NESConfig, ResponseConfig
 from jaqmc_contrib_lit.nes import NESNetwork, nes_energy, nes_score
 from jaqmc_contrib_lit.nes_projection import (
     ValidationFields,
+    folded_projection,
     minimum_residual,
     nes_projection,
     nested_projections,
 )
-from jaqmc_contrib_lit.nes_sampling import GroundRoot, NESFields, infer_ground
+from jaqmc_contrib_lit.nes_sampling import (
+    GroundRoot,
+    NESFields,
+    atomic_sobol,
+    infer_ground,
+)
 from jaqmc_contrib_lit.nes_screening import graph_pivots
 from jaqmc_contrib_lit.nes_training import ordered_occupations
 from jaqmc_contrib_lit.sampling import Guide
@@ -185,6 +191,25 @@ def test_unsupported_frozen_projections() -> None:
     )
     with pytest.raises(ValueError, match="single nucleus"):
         NESConfig(system=molecule, projection="singlet_odd")
+    with pytest.raises(ValueError, match="two-electron atom"):
+        NESConfig(system=molecule, integration="atomic_sobol")
+
+
+def test_atomic_sobol_recovers_normalized_hydrogenic_pair() -> None:
+    center = np.array([0.5, -1.5, 0.25])
+    system = MoleculeConfig(atoms=[AtomConfig(symbol="He", coords=center.tolist())])
+    net = NESNetwork(NESConfig(system=system, integration="atomic_sobol"))
+    rng = np.random.default_rng(214)
+    x, logq = atomic_sobol(net, rng, 32768)
+    radius = np.linalg.norm(x - center, axis=2)
+    # Two independent Z=2 hydrogenic 1s densities have <z^2> = 1/4 each.
+    weights = (8 / np.pi) ** 2 * np.exp(-4 * radius.sum(1) - logq)
+    np.testing.assert_allclose(weights.mean(), 1, atol=5e-4)
+    np.testing.assert_allclose(
+        weights @ (x[:, :, 2] - center[2]) ** 2 / len(x), 0.25, atol=0.001
+    )
+    other, _ = atomic_sobol(net, rng, 13)
+    assert other.shape == (13, 2, 3) and not np.array_equal(other, x[:13])
 
 
 def test_projected_ground_removes_null_states_and_centers_at_nucleus() -> None:
@@ -213,6 +238,31 @@ def test_projected_ground_removes_null_states_and_centers_at_nucleus() -> None:
         assert root.energies.shape == (1,)
         assert abs(root.coefficients[1]) < 1e-12
         np.testing.assert_allclose(root.spins, 0, atol=1e-12)
+
+
+def test_folded_projection_rejects_a_spurious_resonance_and_preserves_sources() -> None:
+    e = np.eye(4)
+    v = np.column_stack((0.4 * e[0] + 0.7 * e[1], e[0], e[2]))
+    w = np.diag([0.78, 1.5, 0.78, 3.0]) @ v
+    # The last column has the right energy expectation but a large action
+    # outside the basis and a noisy coupling into the exact bright state.
+    w[:, 2] += 0.3 * e[0] + 5 * e[3]
+    parent = nes_projection(v.T @ v, v.T @ w, 1, 1e-10)
+    shifted = w - 0.78 * v
+    model, values = folded_projection(parent, shifted.T @ shifted, 0.03)
+    np.testing.assert_allclose(values, [0.0], atol=1e-12)
+    np.testing.assert_allclose(model.energy, [0.78, 1.5])
+    np.testing.assert_allclose(model.dipoles[:, 0] ** 2, [0.16, 0.49])
+    z = np.array([0.78 + 0.003j])
+    norm, rho = ValidationFields.from_fields(v, w).measure(
+        model.vectors @ model.amplitudes(z), z
+    )
+    np.testing.assert_allclose(
+        norm[0, 0], 0.16 / 0.003**2 + 0.49 / abs(1.5 - z[0]) ** 2
+    )
+    assert rho.max() < 1e-10
+    with pytest.raises(ValueError, match="positive window"):
+        folded_projection(parent, shifted.T @ shifted, 0)
 
 
 def test_joint_source_projection_and_independent_residual() -> None:

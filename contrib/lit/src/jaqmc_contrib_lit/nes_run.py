@@ -16,6 +16,7 @@ from jaqmc_contrib_lit.config import LITConfig
 from jaqmc_contrib_lit.nes import NESNetwork
 from jaqmc_contrib_lit.nes_projection import (
     ValidationFields,
+    folded_projection,
     minimum_residual,
     nested_projections,
 )
@@ -31,30 +32,64 @@ logger = logging.getLogger(__name__)
 def fit_response(
     pool: NESPool, z: np.ndarray, ends: tuple[int, ...], result: dict
 ) -> dict[str, Ritz]:
-    """Return the paired fits on independent chains, sharing samples across prefixes."""
+    """Return prefix models from independent fits and an optional pooled fit."""
     ns = len(pool.fields.axes)
-    tolerance = pool.fields.net.opt.rank_tolerance
-    fitted = []
+    opt = pool.fields.net.opt
+    center = (z[0].real + z[-1].real) / 2
+    half_width = (z[-1].real - z[0].real) / 2
+    if opt.folded_spectrum:
+        result.update(folded_center=center, folded_half_width=half_width)
     for name in ("fit", "refit"):
         v, w, _, _x = pool.draw(pool.opt.fit_samples)
         v, w = v[:, 1:], w[:, 1:]
         s, action = v.T @ v, v.T @ w
+        if opt.folded_spectrum:
+            w -= center * v
+            result[f"{name}_shifted_gram"] = w.T @ w
         del v, w
         result[f"{name}_overlap"] = s
         result[f"{name}_action"] = action
         result[f"{name}_relative_skew"] = linalg.norm(action - action.T) / linalg.norm(
             action
         )
-        fitted.append(nested_projections(s, action, ns, tolerance, ends))
+    names = ("fit", "refit", "pooled") if opt.folded_spectrum else ("fit", "refit")
+    if opt.folded_spectrum:
+        for key in ("overlap", "action", "shifted_gram"):
+            result[f"pooled_{key}"] = (
+                result[f"fit_{key}"] + result[f"refit_{key}"]
+            ) / 2
+    fitted = [
+        nested_projections(
+            result[f"{name}_overlap"],
+            result[f"{name}_action"],
+            ns,
+            opt.rank_tolerance,
+            ends,
+        )
+        for name in names
+    ]
+    result["stage_second_order_columns"] = np.repeat(
+        np.asarray(ends) - ends[0], len(names)
+    )
     models = {}
-    for end, pair in zip(ends, zip(*fitted, strict=True), strict=True):
+    for end, parents in zip(ends, zip(*fitted, strict=True), strict=True):
         prefix = (
             ""
             if end == ends[-1]
             else ("first_" if end == ends[0] else f"second_{end - ends[0]}_")
         )
-        for name, model in zip(("fit", "refit"), pair, strict=True):
+        for name, parent in zip(names, parents, strict=True):
             label = prefix + name
+            if opt.folded_spectrum:
+                result[f"{label}_parent_rank"] = len(parent.energy)
+                model, values = folded_projection(
+                    parent, result[f"{name}_shifted_gram"], half_width
+                )
+                result[f"{label}_folded_values"] = values
+                if not len(values):
+                    logger.warning("NES %s has no window modes, only sources", label)
+            else:
+                model = parent
             models[label] = model
             logger.info(
                 "NES %s retained %d of %d columns", label, len(model.energy), end
@@ -67,7 +102,7 @@ def fit_response(
                     f"{label}_projected_lit": (abs(model.amplitudes(z)) ** 2).sum(1).T,
                 }
             )
-        u = pair[0].vectors
+        u = models[prefix + "fit"].vectors
         result[prefix + "independent_metric"] = (
             u.T @ result["refit_overlap"][:end, :end] @ u
         )
@@ -191,6 +226,7 @@ def validate(
             list(models),
             opt.fit_samples,
             opt.blind_samples,
+            final_stages=3 if pool.fields.net.opt.folded_spectrum else 2,
         )
     )
 
@@ -199,6 +235,8 @@ def run_nes(
     cfg: LITConfig, omega: np.ndarray, axes: tuple[int, ...], seed: int, path: UPath
 ) -> dict:
     net = NESNetwork(cfg.nes)
+    if cfg.nes.folded_spectrum and len(omega) < 2:
+        raise ValueError("Folded spectrum requires a nonzero frequency interval")
     start = perf_counter()
     p, history = frozen_parameters(net, seed, path)
     training_time = perf_counter() - start
@@ -233,7 +271,7 @@ def run_nes(
     pool = NESPool(fields, cfg.response, guide, rng)
     result = dict(
         **screening,
-        stage_second_order_columns=np.repeat(np.asarray(ends) - first, 2),
+        folded_spectrum=cfg.nes.folded_spectrum,
         method="nes_vmc",
         projection=cfg.nes.projection,
         electrons=net.spins,
@@ -244,7 +282,8 @@ def run_nes(
         raw_spins=root.spins,
         raw_condition=root.condition,
         source_centers=root.center,
-        sampling_scales=pool.density.norms,
+        integration=cfg.nes.integration,
+        sampling_scales=pool.density.norms if pool.density is not None else np.empty(0),
         training_history=history,
         training_history_columns=["trace", "variance", "acceptance"],
         training_seconds=training_time,

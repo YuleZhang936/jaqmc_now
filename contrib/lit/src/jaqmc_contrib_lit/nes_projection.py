@@ -68,6 +68,42 @@ def nested_projections(
     return models
 
 
+def folded_projection(
+    model: Ritz, shifted_gram: np.ndarray, half_width: float
+) -> tuple[Ritz, np.ndarray]:
+    """Resolve a spectral window using the full action before Rayleigh-Ritz.
+
+    Args:
+        model: Orthonormal Ritz basis of one retained derivative prefix.
+        shifted_gram: Gram matrix of the sampled columns
+            ``W - center * V``, including any later prefixes.
+        half_width: Maximum RMS deviation from the window center in Hartree.
+
+    Returns:
+        Ritz model on the selected modes and the original dipole sources,
+        and the selected squared deviations in Hartree squared.
+
+    Raises:
+        ValueError: The requested window has zero or negative width.
+    """
+    if half_width <= 0:
+        raise ValueError("Folded spectrum requires a positive window width")
+    u = model.vectors
+    # Squaring the small projected Hamiltonian would lose the component
+    # of each action outside the retained space.
+    gram = u.T @ shifted_gram[: len(u), : len(u)] @ u
+    values, modes = linalg.eigh(
+        (gram + gram.T) / 2, subset_by_value=(-np.inf, half_width**2)
+    )
+    # Preserve the joint source span even if it overlaps the selected modes.
+    sources = linalg.orth(model.dipoles)
+    basis = linalg.orth(np.column_stack((sources, modes)))
+    h = basis.T @ (model.energy[:, None] * basis)
+    energy, rotation = linalg.eigh((h + h.T) / 2)
+    transform = basis @ rotation
+    return Ritz(energy, u @ transform, transform.T @ model.dipoles), values
+
+
 def minimum_residual(
     v: np.ndarray, w: np.ndarray, models: list[Ritz], shift: complex, tolerance: float
 ) -> tuple[list[np.ndarray], list[int], np.ndarray]:

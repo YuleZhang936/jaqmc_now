@@ -65,8 +65,10 @@ def response_statistics(
     stages: list[str],
     fit_samples: int,
     blind_samples: int,
+    *,
+    final_stages: int = 2,
 ) -> dict:
-    """Return blind group statistics with the two projected fits as final stages."""
+    """Return per-stage validation statistics and the last model's blind spectrum."""
     mass = sources[:, None, None, :]
     residual2 = rho**2 * mass
     rel = np.sqrt(residual2.mean(0) / mass.mean(0))
@@ -109,8 +111,8 @@ def response_statistics(
         error_d_valid=np.isfinite(bound[-1].T),
         internal_residual_passed=(rel <= 0.01).all(axis=(1, 2)),
         protocol_passed=bool(
-            valid[-2:].all()
-            and group_pass[:, -2:].all()
+            valid[-final_stages:].all()
+            and group_pass[:, -final_stages:].all()
             and len(norms) >= 5
             and blind_samples >= 65536
             and fit_samples >= 131072

@@ -169,8 +169,12 @@ class NESConfig:
         projection: Symmetry of the frozen response. Two opposite-spin electrons
             support ``singlet``. For atoms, ``singlet_odd`` also selects an even
             ground state and odd dipole response about the nucleus.
+        integration: Frozen-state integration by Markov chains or independent
+            randomized Sobol rules for two-electron atoms.
         tail_weight: Weight of the normalized diffuse proposal in the matrix density.
         rank_tolerance: Relative cutoff on the source-orthogonal correlation matrix.
+        folded_spectrum: Restrict the response to the sources and low-variance
+            modes within the requested frequency window before diagonalization.
         checkpoint: Frozen NES parameters for repeating the matrix integration.
         save_steps: Intermediate energy updates at which to save frozen networks.
         second_order_columns: Increasing prefix sizes of the graph-pivoted second
@@ -195,8 +199,10 @@ class NESConfig:
     learning_rate: float = Field(default=0.0003, gt=0)
     spin_penalty: float = Field(default=0.0, ge=0)
     projection: Literal["none", "singlet", "singlet_odd"] = "none"
+    integration: Literal["mcmc", "atomic_sobol"] = "mcmc"
     tail_weight: float = Field(default=0.05, ge=0)
     rank_tolerance: float = Field(default=1e-6, gt=0, lt=1)
+    folded_spectrum: bool = False
     checkpoint: str = ""
     save_steps: tuple[int, ...] = ()
     second_order_columns: tuple[int, ...] = ()
@@ -210,6 +216,10 @@ class NESConfig:
             raise ValueError("Singlet projection requires one electron of each spin")
         if self.projection == "singlet_odd" and len(self.system.atoms) != 1:
             raise ValueError("Odd dipole projection requires a single nucleus")
+        if self.integration == "atomic_sobol" and (
+            len(self.system.atoms) != 1 or sum(self.system.electron_spins) != 2
+        ):
+            raise ValueError("Atomic Sobol integration requires a two-electron atom")
 
 
 @configurable_dataclass
