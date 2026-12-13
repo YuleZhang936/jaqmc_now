@@ -16,6 +16,7 @@ from jaqmc_contrib_lit.config import LITConfig
 from jaqmc_contrib_lit.nes import NESNetwork
 from jaqmc_contrib_lit.nes_projection import (
     ValidationFields,
+    action_ordered_projection,
     folded_projection,
     minimum_residual,
     nested_projections,
@@ -29,11 +30,7 @@ from jaqmc_contrib_lit.sampling import Guide
 logger = logging.getLogger(__name__)
 
 
-def fit_response(
-    pool: NESPool, z: np.ndarray, ends: tuple[int, ...], result: dict
-) -> dict[str, Ritz]:
-    """Return prefix models from independent fits and an optional pooled fit."""
-    ns = len(pool.fields.axes)
+def _fit_matrices(pool: NESPool, z: np.ndarray, result: dict) -> tuple[str, ...]:
     opt = pool.fields.net.opt
     center = (z[0].real + z[-1].real) / 2
     half_width = (z[-1].real - z[0].real) / 2
@@ -46,18 +43,33 @@ def fit_response(
         if opt.folded_spectrum:
             w -= center * v
             result[f"{name}_shifted_gram"] = w.T @ w
+        elif opt.radial_order:
+            result[f"{name}_squared"] = w.T @ w
         del v, w
         result[f"{name}_overlap"] = s
         result[f"{name}_action"] = action
         result[f"{name}_relative_skew"] = linalg.norm(action - action.T) / linalg.norm(
             action
         )
-    names = ("fit", "refit", "pooled") if opt.folded_spectrum else ("fit", "refit")
-    if opt.folded_spectrum:
-        for key in ("overlap", "action", "shifted_gram"):
+    names: tuple[str, ...] = ("fit", "refit")
+    if opt.folded_spectrum or opt.radial_order:
+        names += ("pooled",)
+        gram = "shifted_gram" if opt.folded_spectrum else "squared"
+        for key in ("overlap", "action", gram):
             result[f"pooled_{key}"] = (
                 result[f"fit_{key}"] + result[f"refit_{key}"]
             ) / 2
+    return names
+
+
+def fit_response(
+    pool: NESPool, z: np.ndarray, ends: tuple[int, ...], result: dict
+) -> dict[str, Ritz]:
+    """Return prefix models from independent fits and an optional pooled fit."""
+    ns = len(pool.fields.axes)
+    opt = pool.fields.net.opt
+    names = _fit_matrices(pool, z, result)
+    half_width = (z[-1].real - z[0].real) / 2
     fitted = [
         nested_projections(
             result[f"{name}_overlap"],
@@ -88,6 +100,10 @@ def fit_response(
                 result[f"{label}_folded_values"] = values
                 if not len(values):
                     logger.warning("NES %s has no window modes, only sources", label)
+            elif opt.radial_order:
+                model = action_ordered_projection(
+                    parent, result[f"{name}_action"], result[f"{name}_squared"]
+                )
             else:
                 model = parent
             models[label] = model
@@ -226,7 +242,7 @@ def validate(
             list(models),
             opt.fit_samples,
             opt.blind_samples,
-            final_stages=3 if pool.fields.net.opt.folded_spectrum else 2,
+            final_stages=3 if "pooled" in models else 2,
         )
     )
 
@@ -247,8 +263,17 @@ def run_nes(
         "NES physical ground energy %.9f Ha, raw roots %s", root.energy, root.energies
     )
     fields = NESFields(net, p, root, axes)
-    screening = {}
+    screening: dict = {}
     first = len(axes) + p["weight"].size
+    if net.radial:
+        first = len(axes) * (1 + len(net.radial.odd)) + cfg.nes.states
+        screening.update(
+            radial_order=cfg.nes.radial_order,
+            radial_even=np.asarray(net.radial.even),
+            radial_odd=np.asarray(net.radial.odd),
+            radial_ground_coefficients=root.radial_coefficients,
+            uncorrected_ground_energy=root.initial_energy,
+        )
     ends = (first,)
     if cfg.nes.second_order_columns:
         pilot = NESPool(fields, cfg.response, guide, rng, pilot=True)

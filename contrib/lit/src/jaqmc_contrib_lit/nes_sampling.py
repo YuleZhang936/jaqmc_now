@@ -14,6 +14,7 @@ from scipy.stats import qmc
 
 from jaqmc_contrib_lit.config import ResponseConfig
 from jaqmc_contrib_lit.nes import NESNetwork
+from jaqmc_contrib_lit.nes_projection import nes_projection
 from jaqmc_contrib_lit.nes_training import initial_positions
 from jaqmc_contrib_lit.sampling import (
     Chains,
@@ -32,6 +33,8 @@ class GroundRoot:
     energies: np.ndarray
     spins: np.ndarray
     condition: float
+    radial_coefficients: np.ndarray | None = None
+    initial_energy: float | None = None
 
 
 def atomic_sobol(
@@ -46,11 +49,12 @@ def atomic_sobol(
     u = qmc.Sobol(7, scramble=True, seed=seed).random_base2((count - 1).bit_length())
     u = u[:count]
     # A normalized spatial exponential has a Gamma(3) radial distribution.
-    rates = 2 * float(net.charges[0]) / np.array([1.0, 2.0, 4.0, 8.0])
-    branch = (8 * u[:, 0]).astype(int)
-    decay = np.column_stack((np.full(count, rates[0]), rates[branch % 4]))
+    branches = 8 if net.radial else 4
+    rates = 2 * float(net.charges[0]) / 2.0 ** np.arange(branches)
+    branch = (2 * branches * u[:, 0]).astype(int)
+    decay = np.column_stack((np.full(count, rates[0]), rates[branch % branches]))
     radius = gammaincinv(3, np.maximum(u[:, 1:3], np.finfo(float).eps)) / decay
-    radius[branch >= 4] = radius[branch >= 4, ::-1]
+    radius[branch >= branches] = radius[branch >= branches, ::-1]
     cosine = 2 * u[:, 3:5] - 1
     phi = 2 * np.pi * u[:, 5:]
     sine = np.sqrt(1 - cosine**2)
@@ -61,6 +65,28 @@ def atomic_sobol(
     diffuse = density.mean(axis=2)
     logq = np.log((core[:, 0] * diffuse[:, 1] + core[:, 1] * diffuse[:, 0]) / 2)
     return x, logq
+
+
+def _ground_eigensystem(
+    s: np.ndarray, h: np.ndarray, projection: str
+) -> tuple[np.ndarray, np.ndarray, float]:
+    if projection == "none":
+        condition = np.linalg.cond(s)
+        if condition * np.finfo(float).eps >= 1:
+            raise ValueError("Unresolved raw NES overlap")
+        energies, u = linalg.eigh((h + h.T) / 2, s)
+    else:
+        # Projection can annihilate a whole state or make two states identical.
+        values, vectors = linalg.eigh(s)
+        keep = values > np.finfo(float).eps * len(s) * values[-1]
+        if not keep.any():
+            raise ValueError("Empty projected NES ground space")
+        condition = values[-1] / values[keep][0]
+        basis = vectors[:, keep] / np.sqrt(values[keep])
+        reduced = basis.T @ h @ basis
+        energies, rotation = linalg.eigh((reduced + reduced.T) / 2)
+        u = basis @ rotation
+    return energies, u, condition
 
 
 def infer_ground(
@@ -89,7 +115,10 @@ def infer_ground(
 
     def fields(x: jax.Array) -> tuple:
         def psi(r: jax.Array) -> jax.Array:
-            return net.frozen_amplitudes(p, r, derivatives=False)[0]
+            even = net.frozen_amplitudes(p, r, derivatives=False)[0]
+            if net.radial:
+                return jnp.concatenate((even, net.radial.ground(r - net.atoms[0])))
+            return even
 
         v, w = net.action(psi, x)
         return v, w, net.spin_squared(psi, x, v)
@@ -111,35 +140,37 @@ def infer_ground(
     v, w, spin = (
         col * scale for col in batched(jax.jit(jax.vmap(fields)), x, opt.batch_size)
     )
-    s, h = v.T @ v, v.T @ w
-    if net.opt.projection == "none":
-        condition = np.linalg.cond(s)
-        if condition * np.finfo(float).eps >= 1:
-            raise ValueError("Unresolved raw NES overlap")
-        energies, u = linalg.eigh((h + h.T) / 2, s)
-    else:
-        # Projection can annihilate a whole state or make two states identical.
-        values, vectors = linalg.eigh(s)
-        keep = values > np.finfo(float).eps * len(s) * values[-1]
-        if not keep.any():
-            raise ValueError("Empty projected NES ground space")
-        condition = values[-1] / values[keep][0]
-        basis = vectors[:, keep] / np.sqrt(values[keep])
-        reduced = basis.T @ h @ basis
-        energies, rotation = linalg.eigh((reduced + reduced.T) / 2)
-        u = basis @ rotation
-    spins = (u * ((v.T @ spin) @ u)).sum(0)
+    overlap, action = v.T @ v, v.T @ w
+    n = net.opt.states
+    s, h = overlap[:n, :n], action[:n, :n]
+    energies, u, condition = _ground_eigensystem(s, h, net.opt.projection)
+    spins = (u * ((v[:, :n].T @ spin[:, :n]) @ u)).sum(0)
     target_spin = net.spin_target * (net.spin_target + 1)
     roots = np.flatnonzero(abs(spins - target_spin) < net.spin_target + 1)
     if not roots.size:
         raise ValueError("No NES root resolved in the target spin sector")
     i = roots[0]
-    g2 = (v @ u[:, i]) ** 2
+    g2 = (v[:, :n] @ u[:, i]) ** 2
     center = g2 @ x.sum(1) / g2.sum()
     if net.opt.projection == "singlet_odd":
         # A sampled center would inject a spurious even component in the source.
         center = net.ne * np.asarray(net.atoms[0])
-    return GroundRoot(energies[i], u[:, i], center, energies, spins, condition)
+    root = GroundRoot(energies[i], u[:, i], center, energies, spins, condition)
+    if net.radial:
+        # Only the selected NES ground mixes with the even tail correction.
+        transform = linalg.block_diag(
+            root.coefficients[:, None], np.eye(len(net.radial.even))
+        )
+        refined = nes_projection(
+            transform.T @ overlap @ transform,
+            transform.T @ action @ transform,
+            1,
+            net.opt.rank_tolerance,
+        )
+        root.initial_energy = root.energy
+        root.energy = refined.energy[0]
+        root.radial_coefficients = refined.vectors[:, 0]
+    return root
 
 
 class NESFields:
@@ -162,6 +193,10 @@ class NESFields:
         self.fields_batch = jax.jit(jax.vmap(self.fields))
 
     def values(self, x: jax.Array) -> jax.Array:
+        if self.net.radial:
+            psi, states = self.net.frozen_amplitudes(self.p, x, derivatives=False)
+            extra = self.net.radial.response(x - self.net.atoms[0], self.axes)
+            return self.with_sources(psi, x, jnp.concatenate((states, extra)))
         psi, columns = self.net.frozen_amplitudes(self.p, x, self.second)
         return self.with_sources(psi, x, columns)
 
@@ -174,6 +209,11 @@ class NESFields:
         self, psi: jax.Array, x: jax.Array, columns: jax.Array
     ) -> jax.Array:
         g = psi @ self.root.coefficients
+        if self.net.radial:
+            coeff = self.root.radial_coefficients
+            if coeff is None:
+                raise ValueError("Missing radial ground correction")
+            g = coeff[0] * g + self.net.radial.ground(x - self.net.atoms[0]) @ coeff[1:]
         source = (self.root.center - x.sum(0))[self.axes] * g
         return jnp.concatenate((g[None], source, columns))
 

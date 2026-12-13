@@ -68,6 +68,30 @@ def nested_projections(
     return models
 
 
+def action_ordered_projection(
+    model: Ritz, action: np.ndarray, squared: np.ndarray
+) -> Ritz:
+    """Estimate a symmetric Hamiltonian in order of increasing action norm.
+
+    For exact integration the two estimates of each off-diagonal entry
+    coincide. With sampled fields we use the action on the lower-norm mode,
+    retaining both estimates for degenerate singular values.
+
+    Returns:
+        Orthonormal Ritz basis with the original source projection.
+    """
+    u = model.vectors
+    gram = u.T @ squared @ u
+    values, modes = linalg.eigh((gram + gram.T) / 2)
+    q = u @ modes
+    h = q.T @ action @ q
+    tied = np.isclose(values[:, None], values[None, :], rtol=1e-10, atol=1e-12)
+    lower = np.tril(h, -1)
+    symmetric = np.where(tied, (h + h.T) / 2, lower + lower.T)
+    energy, rotation = linalg.eigh(symmetric)
+    return Ritz(energy, q @ rotation, rotation.T @ modes.T @ model.dipoles)
+
+
 def folded_projection(
     model: Ritz, shifted_gram: np.ndarray, half_width: float
 ) -> tuple[Ritz, np.ndarray]:

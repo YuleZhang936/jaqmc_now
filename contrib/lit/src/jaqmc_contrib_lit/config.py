@@ -175,6 +175,8 @@ class NESConfig:
         rank_tolerance: Relative cutoff on the source-orthogonal correlation matrix.
         folded_spectrum: Restrict the response to the sources and low-variance
             modes within the requested frequency window before diagonalization.
+        radial_order: Correlation degree of the two-electron atomic radial
+            complement. Zero selects the orbital derivative basis.
         checkpoint: Frozen NES parameters for repeating the matrix integration.
         save_steps: Intermediate energy updates at which to save frozen networks.
         second_order_columns: Increasing prefix sizes of the graph-pivoted second
@@ -203,6 +205,7 @@ class NESConfig:
     tail_weight: float = Field(default=0.05, ge=0)
     rank_tolerance: float = Field(default=1e-6, gt=0, lt=1)
     folded_spectrum: bool = False
+    radial_order: int = Field(default=0, ge=0, le=8)
     checkpoint: str = ""
     save_steps: tuple[int, ...] = ()
     second_order_columns: tuple[int, ...] = ()
@@ -220,6 +223,15 @@ class NESConfig:
             len(self.system.atoms) != 1 or sum(self.system.electron_spins) != 2
         ):
             raise ValueError("Atomic Sobol integration requires a two-electron atom")
+        if self.radial_order:
+            if self.projection != "singlet_odd" or self.integration != "atomic_sobol":
+                raise ValueError(
+                    "Radial response requires singlet_odd and atomic_sobol"
+                )
+            if self.second_order_columns or self.folded_spectrum:
+                raise ValueError(
+                    "Radial response replaces derivative screening and folding"
+                )
 
 
 @configurable_dataclass

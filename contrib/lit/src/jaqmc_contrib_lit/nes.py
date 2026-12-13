@@ -11,6 +11,7 @@ import numpy as np
 
 from jaqmc.wavefunction.input.atomic import MoleculeFeatures
 from jaqmc_contrib_lit.config import NESConfig
+from jaqmc_contrib_lit.nes_radial import RadialComplement
 from jaqmc_contrib_lit.network import CoulombHamiltonian, determinant
 
 
@@ -32,6 +33,11 @@ class NESNetwork(CoulombHamiltonian):
             jnp.array([a.charge for a in atoms], dtype=float),
         )
         self.opt = opt
+        self.radial = (
+            RadialComplement(float(self.charges[0]), opt.radial_order)
+            if opt.radial_order
+            else None
+        )
         self.features = MoleculeFeatures()
         self.channels = [slice(0, spins[0]), slice(spins[0], self.ne)]
         self.channels = [s for s in self.channels if s.stop > s.start]

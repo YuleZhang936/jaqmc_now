@@ -1,0 +1,30 @@
+workflow:
+  seed: 3842
+lit:
+  method: nes_vmc
+  axes: z
+  eta: 0.003
+  omega:
+    minimum: 0.750
+    maximum: 1.050
+    points: 1201
+  nes:
+    system:
+      atoms:
+        - symbol: He
+          coords: [0, 0, 0]
+    checkpoint: contrib/lit/examples/closed_shell/nes_he/nes_network.npz
+    states: 10
+    determinants: 1
+    layers: 4
+    width: 64
+    pair_width: 16
+    projection: singlet_odd
+    integration: atomic_sobol
+    radial_order: 4
+    rank_tolerance: 1.0e-10
+  response:
+    fit_samples: 1048576
+    blind_samples: 262144
+    blind_groups: 5
+    batch_size: 1024

@@ -273,6 +273,73 @@ Powers of two preserve Sobol balance. Markov-chain settings and
 `tail_weight` only affect the default `mcmc` integration. Static training
 uses the same determinant ensemble in both cases.
 
+### Shared radial response for two-electron atoms
+
+The helium preset reads the frozen ten-state network and evaluates one
+response model across the entire band. The input path is relative to
+the repository root.
+
+```bash
+jaqmc lit run --yml contrib/lit/examples/he/config/nes_radial.yml \
+  workflow.save_path=runs/he_radial
+```
+
+The opt-in `lit.nes.radial_order` sets the maximum degree $p$ of correlated
+radial products. Its default of zero preserves the derivative calculation.
+Positive orders require `singlet_odd` and `atomic_sobol`, with folding
+disabled and `second_order_columns` empty. The radial basis replaces
+the uncontracted derivatives. It retains the projected network states,
+which are contractions of the first derivatives by homogeneity of the
+determinants. The network and its number of states stay fixed.
+
+Let $y_i$ be the displacement of electron $i$ from the nucleus,
+$r_i=|y_i|$ and $u=|y_1-y_2|$. The product for either electron assignment is
+
+$$
+F_{ij}(a,b,n,m,k)=
+  e^{-a r_i-b r_j}(a r_i)^n(b r_j)^m u^k .
+$$
+
+The even ground correction mixes the selected NES ground with
+$F_{12}+F_{21}$ for $a=Z/2,Z/4$, $b=Z$, $n=2,\ldots,p+1$ and $m=k=0$.
+One small Rayleigh-Ritz solve fixes the corrected ground $g$ and its
+energy $E_0$. The dipole source for axis $q$ is $-(y_{1q}+y_{2q})g$.
+In addition to the sources and projected odd network states, each axis
+contributes $y_{1q} F_{12}+y_{2q} F_{21}$. These channels have two parts.
+
+- Diffuse products have $a=Z/2^j$ for $0\le j\le 5$, $b=Z$,
+  $0\le n\le p+1$ and $m=k=0$.
+- Correlated products have $1\le n+m+k\le p$ and
+  $(a,b)=(Z/2,Z),(Z,Z/2),(Z/4,Z)$. Duplicate tuples enter once.
+
+Explicit dependence on $u$ follows the Hylleraas approach to
+[helium Rydberg states](https://journals.aps.org/pra/abstract/10.1103/1dbh-rjjn).
+The fixed exponents and truncation above are choices for this solver.
+Sobol integration extends the diffuse mixture to eight rates $2Z/2^j$,
+$0\le j\le 7$. No reference transitions enter the solve.
+
+For $V$ the weighted response columns and $W=(H-E_0)V$, each fit
+stores $S=V^T V$, $T=V^T W$ and $K=W^T W$. The pooled model averages
+each matrix over the two independent fits. After source-preserving
+rank truncation, let $Q^T S Q=I$ and choose the columns of $Q$ to
+diagonalize $Q^T K Q$ in ascending order. In $M=Q^T T Q$ the sampled
+off-diagonal estimates can differ. The radial solver mirrors the lower
+triangle, using the action on the column with smaller norm $\|WQ_j\|$.
+Ties use the average. This sampling heuristic agrees with ordinary
+Galerkin projection for symmetric $T$. The resulting real symmetric
+matrix supplies the poles for every frequency and width. Independent
+validation still uses the full unsymmetrized action.
+
+The archive stores the exponent and power tuples in `radial_even` and
+`radial_odd`. The first entry of `radial_ground_coefficients` multiplies
+the original NES ground given by `ground_coefficients`. The remaining
+entries multiply the even products. For $p=4$ the helium calculation
+has eight ground corrections and 130 radial response columns per axis.
+The [benchmark and ablations](https://github.com/YuleZhang936/jaqmc_now/tree/main/contrib/lit/examples/closed_shell/nes_he)
+compare peak heights and full equation residuals separately. A finite
+set of diffuse functions can produce spurious peaks near the ionization
+threshold and in the continuum.
+
 ### Independent checks
 
 At each frequency in `lit.nes.diagnostic_omega`, an additional sample of

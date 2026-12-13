@@ -11,6 +11,7 @@ from jaqmc_contrib_lit.config import NESConfig, ResponseConfig
 from jaqmc_contrib_lit.nes import NESNetwork, nes_energy, nes_score
 from jaqmc_contrib_lit.nes_projection import (
     ValidationFields,
+    action_ordered_projection,
     folded_projection,
     minimum_residual,
     nes_projection,
@@ -389,3 +390,76 @@ def test_nested_ritz_and_diagnostic_svd_use_fixed_subspaces() -> None:
         )
         np.testing.assert_allclose(rho[0], expected)
         np.testing.assert_allclose(fit_rho, expected)
+
+
+def test_radial_response_preserves_nes_and_dipole_symmetries() -> None:
+    center = np.array([0.25, -0.5, 1.0])
+    system = MoleculeConfig(atoms=[AtomConfig(symbol="He", coords=center.tolist())])
+    opt = NESConfig(
+        system=system,
+        states=2,
+        layers=1,
+        width=3,
+        projection="singlet_odd",
+        integration="atomic_sobol",
+        radial_order=2,
+    )
+    rng = np.random.default_rng(932)
+    with jax.enable_x64():
+        net = NESNetwork(opt)
+        p = net.initialize(rng)
+        guide = Guide(net.atoms, net.charges, net.ne, np.array([1.0, 4.0]))
+        root = infer_ground(
+            net, p, ResponseConfig(fit_samples=1024, batch_size=128), guide, rng
+        )
+        assert root.initial_energy is not None and root.energy <= root.initial_energy
+        assert root.coefficients.shape == (2,)
+        assert root.radial_coefficients is not None
+        assert root.radial_coefficients.shape == (5,)
+        fields = NESFields(net, p, root, (0, 2))
+        y = jnp.asarray(rng.normal(size=(2, 3)))
+        x = y + center
+        v, w, spin = jax.jit(fields.fields)(x)
+        np.testing.assert_allclose(spin, 0, atol=1e-12)
+        assert np.isfinite(w).all()
+        np.testing.assert_allclose(v[1:3], -v[0] * y.sum(0)[jnp.array([0, 2])])
+        _, states = net.frozen_amplitudes(p, x, derivatives=False)
+        np.testing.assert_allclose(v[3:5], states)
+        # The first radial product has equal core exponents and no powers.
+        channels = v[5:].reshape(2, -1)
+        expected = y.sum(0) * jnp.exp(-2 * jnp.linalg.norm(y, axis=1).sum())
+        np.testing.assert_allclose(channels[:, 0], expected[jnp.array([0, 2])])
+        reflected = fields.values(jnp.asarray(center) - y)
+        np.testing.assert_allclose(reflected[1:], -v[1:], atol=1e-12)
+        np.testing.assert_allclose(reflected[0], v[0], atol=1e-12)
+
+
+def test_action_ordered_projection_preserves_exact_low_mode() -> None:
+    # The high mode has sampled leakage onto an exact low mode.
+    v = np.eye(3)[:, :2]
+    w = np.array([[0.78, 0.1], [0.0, 3.0], [0.0, 1.0]])
+    s, t = v.T @ v, v.T @ w
+    model = nes_projection(s, t, 1, 1e-10)
+    exact = np.diag([0.78, 3.0])
+    # An invariant subspace gives the physical poles and source strengths.
+    resolved = action_ordered_projection(model, exact, exact @ exact)
+    np.testing.assert_allclose(resolved.energy, [0.78, 3.0])
+    np.testing.assert_allclose(resolved.dipoles[:, 0] ** 2, [1.0, 0.0], atol=1e-13)
+    improved = action_ordered_projection(model, t, w.T @ w)
+    assert abs(improved.energy[0] - 0.78) < abs(model.energy[0] - 0.78)
+    np.testing.assert_allclose(
+        improved.vectors @ improved.dipoles, [[1], [0]], atol=1e-13
+    )
+
+
+def test_radial_config_rejects_incompatible_spaces() -> None:
+    with pytest.raises(ValueError, match="singlet_odd and atomic_sobol"):
+        NESConfig(radial_order=2)
+    with pytest.raises(ValueError, match="derivative screening"):
+        NESConfig(
+            system=AtomBuilder(symbol="He")(),
+            radial_order=2,
+            projection="singlet_odd",
+            integration="atomic_sobol",
+            second_order_columns=(10,),
+        )
