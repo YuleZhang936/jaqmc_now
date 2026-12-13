@@ -45,6 +45,7 @@ class FermiPackets(MolecularHamiltonian):
             seed,
             environment=opt.environment,
             cusp=opt.cusp,
+            perimetric=opt.perimetric,
             contact_radius=opt.contact_radius,
         )
         if opt.pair_checkpoint:

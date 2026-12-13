@@ -1,0 +1,35 @@
+system:
+  module: jaqmc.app.molecule.config.base:MoleculeConfig
+  pp: null
+  total_charge: 1
+  s_z: 0.5
+  electron_init_width: 1.0
+  unit: bohr
+  atoms:
+  - symbol: Be
+    coords:
+    - 0.0
+    - 0.0
+    - 0.0
+    charge: null
+    initialization:
+      local_s_z: null
+      local_charge: 1
+wf:
+  module: jaqmc.app.molecule.wavefunction.ferminet:FermiNetWavefunction
+  precision: standard
+  ndets: 16
+  hidden_dims_single:
+  - 64
+  - 64
+  - 64
+  - 64
+  hidden_dims_double:
+  - 16
+  - 16
+  - 16
+  - 16
+  use_last_layer: false
+  envelope: abs_isotropic
+  orbitals_spin_split: true
+  full_det: true

@@ -91,6 +91,7 @@ def collect(root: Path, tag: str) -> None:
             "cusp",
             "ion_width",
             "packet_width",
+            "perimetric",
             "condition_pair",
             "condition_ion",
             "polarize_ion",
@@ -111,7 +112,7 @@ def collect(root: Path, tag: str) -> None:
                 [d[f"blind_{i}_{key}"] for i in range(len(d["ground_validation"]))],
                 axis=0,
             )
-        if "pair_energy" in d:
+        if "pair_energy" in d and tag.split("_")[0] == "lih":
             from jaqmc_contrib_lit.packet_bounds import ResponseForms
 
             rx, ref = control(tag.split("_")[0])
@@ -155,6 +156,20 @@ def dominant_modes(d: np.lib.npyio.NpzFile, peaks: np.ndarray) -> None:
             sigma,
             strength,
         )
+
+
+def audit_pair(d: np.lib.npyio.NpzFile, x: np.ndarray, peak: np.ndarray) -> None:
+    """Report stability of the active pair solution."""
+    dominant_modes(d, peak)
+    ess = d["blind_importance_ess"][:, 2 : 2 + int(d["packet_width"])]
+    separate = []
+    for curve in d["stage_norm"][:2, :, 0]:
+        maxima = find_peaks(curve, prominence=10)[0]
+        separate.append(x[maxima[0]] if maxima.size else np.nan)
+    print("Separate first peaks", separate, "median pair ESS", np.median(ess))
+    if "first_control_floor_by_group" in d:
+        print("First control minimum by group", d["first_control_floor_by_group"])
+    print("Outside residual", d["out_of_space_residual"][0, peak])
 
 
 def audit(tag: str, *, feasibility: bool = False) -> None:
@@ -224,15 +239,9 @@ def audit(tag: str, *, feasibility: bool = False) -> None:
         )
         print("Peaks, heights, residuals", np.c_[x[peak], y[peak], rho[peak]])
         if "pair_energy" in d:
-            dominant_modes(d, peak)
-            ess = d["blind_importance_ess"][:, 2 : 2 + int(d["packet_width"])]
-            separate = []
-            for curve in d["stage_norm"][:2, :, 0]:
-                maxima = find_peaks(curve, prominence=10)[0]
-                separate.append(x[maxima[0]] if maxima.size else np.nan)
-            print("Separate first peaks", separate, "median pair ESS", np.median(ess))
-            print("First control minimum by group", d["first_control_floor_by_group"])
-            print("Outside residual", d["out_of_space_residual"][0, peak])
+            audit_pair(d, x, peak)
+        if name == "be":
+            return
         rx, ref = control(name)
         i = find_peaks(ref, prominence=10)[0][:3]
         print("Control", np.c_[rx[i], ref[i]])

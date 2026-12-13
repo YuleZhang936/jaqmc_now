@@ -1,5 +1,9 @@
 # Dipole spectra with a residual ion
 
+The [atomic benchmarks](atoms.md) compare independent equation residuals
+with measured He and Be line positions and oscillator strengths. The new
+two-electron solver resolves a bound window with and without nuclear recoil.
+
 The [conditioned ion study](conditioned.md) measures how electron correlations
 and polarization change both LiH peaks. A separate validation samples
 electron contacts and near-nuclear configurations more frequently.

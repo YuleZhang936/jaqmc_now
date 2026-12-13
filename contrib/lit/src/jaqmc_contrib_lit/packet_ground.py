@@ -54,6 +54,7 @@ class PacketHamiltonian(CoulombHamiltonian):
             seed,
             environment=opt.environment,
             cusp=opt.cusp,
+            perimetric=opt.perimetric,
         )
         self.core = jnp.empty((0, 0))
 

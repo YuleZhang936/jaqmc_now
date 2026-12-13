@@ -251,6 +251,50 @@ ground defect and source mass. The three partitions can overlap each other.
 The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/conditioned.md`
 study re-evaluates two frozen solutions using a separate contact proposal.
 
+### Correlated exponential envelopes and atomic validation
+
+```bash
+d=contrib/lit/examples/closed_shell/all_electron
+jaqmc lit run --yml "$d/be.yml" lit.packet.perimetric=true \
+  workflow.save_path=runs/be_exp
+python "$d/atomic_window.py" --helium4 --output runs/he_recoil.npz
+```
+
+With an active opposite-spin pair, `lit.packet.perimetric` replaces the
+separable envelope by $\exp[-\alpha u-\beta v-\gamma w]$. The three
+rates are exponentials of trainable weights. For radii $r,s$ measured
+as nuclear-charge-weighted mean distances and pair separation $t$,
+
+$$
+ u=(r-s+t)/2,\qquad v=(s-r+t)/2,\qquad w=(r+s-t)/2 .
+$$
+
+With raw distances these coordinates are nonnegative by the triangle
+inequalities. The scalar and dipole features use separate initial rates
+drawn from scrambled Sobol sequences. Some diffuse units satisfy
+$\gamma=\alpha+\beta$ at initialization, recovering a product envelope.
+The length scale uses half the charge-weighted mean nuclear charge for
+scalar packet runs and unity for FermiNet valence pairs. The default
+sine layer and the ionic modes retain their original parameterizations
+when this option is off.
+
+The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/atomic_window.py` example
+freezes these exponential rates, fits the scalar and complex response
+coefficients, and integrates global rotations analytically. The
+`--helium4` option includes nuclear recoil for both ground and response.
+This separate benchmark applies to a two-electron singlet in a central
+Coulomb field. The general molecular command above continues to use
+Cartesian differentiation and the pooled projected readout.
+
+For sampled real fields $V$ and actions $W=(H-E_0)V$,
+{func}`~jaqmc_contrib_lit.residual_fit.fit_residual` builds one conditioned
+span from both $V$ and $W-\bar\omega V$. A second pass uses the original
+rows to resolve near dependencies. For each $z=\omega+i\eta$ it minimizes
+$\|(W-zV)c-\Phi\|^2$ including the action outside the span. The
+{ghsrc}`contrib/lit/examples/closed_shell/all_electron/atoms.md` report
+checks the resulting responses on fresh quadrature and compares fitted
+poles to atomic observations.
+
 ### Complementary response estimates
 
 For a fixed ground, write $D=H-E_0-\omega$ and $Q=D^2+\eta^2$.

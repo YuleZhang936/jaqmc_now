@@ -161,6 +161,7 @@ class PacketConfig:
         pair_checkpoint: Residual dication for a correlated active pair.
         pair_sampling: Sample a second valence electron opposite to the diffuse spin.
         contact_radius: Electron contact radius in bohr for ionic product features.
+        perimetric: Fit positive decay rates along the three pair coordinates.
         condition_pair: Train the dependence of the residual ion on the active pair.
         condition_ion: Couple short-range cation features to the outgoing electron.
         polarize_ion: Include a cation dipole along the field of the outgoing electron.
@@ -183,6 +184,7 @@ class PacketConfig:
     pair_checkpoint: str = ""
     pair_sampling: bool = False
     contact_radius: float = Field(default=0.0, ge=0, allow_inf_nan=False)
+    perimetric: bool = False
     condition_pair: bool = False
     condition_ion: bool = False
     polarize_ion: bool = False

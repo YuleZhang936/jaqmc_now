@@ -13,6 +13,7 @@ import optax
 
 from jaqmc_contrib_lit.config import NESConfig, PacketConfig
 from jaqmc_contrib_lit.contact import displacement
+from jaqmc_contrib_lit.perimetric import pair_rates
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +32,7 @@ class PacketNetwork:
         environment: bool = False,
         cusp: bool = False,
         contact_radius: float = 0.0,
+        perimetric: bool = False,
     ) -> None:
         self.atoms = atoms
         self.charges = charges
@@ -47,6 +49,11 @@ class PacketNetwork:
         else:
             self.i = self.j = jnp.arange(sum(spins))
 
+        self.perimetric = perimetric
+        if perimetric and not self.paired:
+            raise ValueError("Perimetric coordinates require an active pair")
+        if perimetric:
+            self.scale = self.scale / 2
         rng = np.random.default_rng(seed)
         p = np.zeros((width, 8))
         p[:, 0] = rng.uniform(-np.pi, np.pi, width)
@@ -67,8 +74,29 @@ class PacketNetwork:
             # Two signed distances, one pair covariance, two vector weights.
             extra = rng.normal(size=(width, 5)) * np.array([1.5, 1.5, 0.35, 1.0, 1.0])
             p = np.column_stack((p, extra))
-        self.even = jnp.asarray(p[:start])
+        if perimetric:
+            p[:, :4] = [np.pi / 2, 0.0, 0.0, 0.0]
+            rates = np.log(pair_rates(width, seed, scalar=False))
+            p[:, 4:6] = rates[:, :2]
+            p = np.column_stack((p, rates[:, 2]))
+            even = p[:start].copy()
+            even[:, [4, 5, -1]] = np.log(pair_rates(start, seed, scalar=True))
+        else:
+            even = p[:start]
+        self.even = jnp.asarray(even)
         self.odd = jnp.asarray(p)
+
+    def nuclear_features(self, x: jax.Array) -> tuple[jax.Array, jax.Array]:
+        """Return the nuclear distances and any fixed short-range log factors."""
+        distance = jnp.linalg.norm(x[:, None] - self.atoms, axis=2)
+        log_cusp = jnp.zeros(len(x))
+        if self.cusp:
+            # The trainable layer sees only distances with zero radial slope
+            # at contact. The fixed short-range factor carries the full slope.
+            short = distance / (1 + self.charges * distance)
+            log_cusp = -(short @ self.charges)
+            distance = distance - short
+        return distance, log_cusp
 
     def evaluate(
         self,
@@ -82,14 +110,7 @@ class PacketNetwork:
         p = self.even if axes is None else self.odd
         if params is not None:
             p = params
-        distance = jnp.linalg.norm(x[:, None] - self.atoms, axis=2)
-        log_cusp = jnp.zeros(len(x))
-        if self.cusp:
-            # The trainable layer sees only distances with zero radial slope
-            # at contact. The fixed short-range factor carries the full slope.
-            short = distance / (1 + self.charges * distance)
-            log_cusp = -(short @ self.charges)
-            distance = distance - short
+        distance, log_cusp = self.nuclear_features(x)
         mean = distance @ self.weights
         radius = self.scale * mean[:, None]
         outer = radius[self.i]
@@ -109,6 +130,13 @@ class PacketNetwork:
             pair *= self.scale
             phase += inner * p[:, 2] + pair[:, None] * p[:, 3]
             decay += inner * jnp.exp(p[:, 5])
+            if self.perimetric:
+                # Subtract the shared part of the two radii before applying
+                # the independent third rate. The three lengths form a triangle.
+                shared = 0.5 * (outer + inner - pair[:, None])
+                decay += shared * (
+                    jnp.exp(p[:, -1]) - jnp.exp(p[:, 4]) - jnp.exp(p[:, 5])
+                )
             minors = jnp.concatenate((minors, minors), axis=0)
         if len(self.atoms) > 1:
             spread = ((distance - mean[:, None]) ** 2 @ self.weights)[:, None]

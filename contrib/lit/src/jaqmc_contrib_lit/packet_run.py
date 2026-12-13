@@ -104,6 +104,7 @@ def run_packets(
         condition_ion=cfg.packet.condition_ion,
         polarize_ion=cfg.packet.polarize_ion,
         condition_pair=cfg.packet.condition_pair,
+        perimetric=cfg.packet.perimetric,
         contact_radius=cfg.packet.contact_radius,
         cusp=cfg.packet.cusp,
         electrons=pool.fields.net.spins,
