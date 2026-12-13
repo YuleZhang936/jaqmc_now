@@ -23,6 +23,25 @@ def nes_projection(
     return nested_projections(overlap, action, sources, tolerance, (len(overlap),))[0]
 
 
+def orthogonal_extension(
+    s: np.ndarray, prior: np.ndarray, tolerance: float
+) -> np.ndarray:
+    """Return normalized new columns orthogonal to a retained prefix."""
+    start = len(prior)
+    # The preceding Ritz vectors are orthonormal in this same sample metric.
+    cross = prior @ (prior.T @ s[:start, start:])
+    gram = s[start:, start:] - s[start:, :start] @ cross
+    diag = np.diag(gram)
+    active = diag > np.finfo(float).eps * len(s) * np.diag(s)[start:]
+    scale = np.sqrt(diag[active])
+    normalized = gram[np.ix_(active, active)] / scale[:, None] / scale
+    values, vectors = linalg.eigh((normalized + normalized.T) / 2)
+    keep = values > tolerance * values.max(initial=0.0)
+    tail = np.zeros((len(diag), keep.sum()))
+    tail[active] = vectors[:, keep] / scale[:, None] / np.sqrt(values[keep])
+    return np.vstack((-cross @ tail, tail))
+
+
 def nested_projections(
     overlap: np.ndarray,
     action: np.ndarray,
@@ -47,20 +66,8 @@ def nested_projections(
     for end in ends:
         start = len(prior)
         s = overlap[:end, :end]
-        # The preceding Ritz vectors are orthonormal in this same sample metric.
-        cross = prior @ (prior.T @ s[:start, start:])
-        gram = s[start:, start:] - s[start:, :start] @ cross
-        diag = np.diag(gram)
-        active = diag > np.finfo(float).eps * end * np.diag(s)[start:]
-        scale = np.sqrt(diag[active])
-        normalized = gram[np.ix_(active, active)] / scale[:, None] / scale
-        values, vectors = linalg.eigh((normalized + normalized.T) / 2)
-        keep = values > tolerance * values.max(initial=0.0)
-        tail = np.zeros((len(diag), keep.sum()))
-        tail[active] = vectors[:, keep] / scale[:, None] / np.sqrt(values[keep])
-        transform = np.block(
-            [[prior, -cross @ tail], [np.zeros((len(diag), prior.shape[1])), tail]]
-        )
+        extra = orthogonal_extension(s, prior, tolerance)
+        transform = np.column_stack((np.pad(prior, ((0, end - start), (0, 0))), extra))
         h = transform.T @ action[:end, :end] @ transform
         metric = transform.T @ s @ transform
         energies, rotation = linalg.eigh((h + h.T) / 2, (metric + metric.T) / 2)

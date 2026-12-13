@@ -80,12 +80,9 @@ class RelaxedFields:
             raise ValueError("Mode coefficients must match the parent response")
         self.batch = jax.jit(jax.vmap(lambda x: self.net.action(self.values, x)))
 
-    def values(self, x: jax.Array) -> jax.Array:
-        """Return the parent basis and mode-specific variations of each ion."""
+    def active_factors(self, x: jax.Array) -> tuple[jax.Array, jax.Array]:
+        """Return one active amplitude per partition and reference mode."""
         pair, ion = self.pair, self.ion
-        a = jax.vmap(self.core.determinants)(x[pair.rows]) * pair.signs[:, None]
-        b = jax.vmap(self.cation.determinants)(x[ion.rows]) * ion.signs[:, None]
-        av, bv = a.sum(1), b.sum(1)
 
         def two(y: jax.Array) -> jax.Array:
             return pair.features(x, pair.condition(x, y), self.net.params)
@@ -93,13 +90,29 @@ class RelaxedFields:
         def one(y: jax.Array) -> jax.Array:
             return ion.contract(x, self.axes, y)
 
-        base = jnp.concatenate((pair.source(x), two(av), one(bv)))
         # Each map is linear in the ion. Contract the active features
         # before expanding in the individual determinants.
         va = self.modes[len(self.axes) : self.split - 1]
         vb = self.modes[self.split - 1 :]
-        fa = jax.vmap(two)(jnp.eye(len(av))) @ va
-        fb = jax.vmap(one)(jnp.eye(len(bv))) @ vb
+        fa = jax.vmap(two)(jnp.eye(len(pair.rows))) @ va
+        fb = jax.vmap(one)(jnp.eye(len(ion.rows))) @ vb
+        return fa, fb
+
+    def values(self, x: jax.Array) -> jax.Array:
+        """Return the parent basis and mode-specific variations of each ion."""
+        pair, ion = self.pair, self.ion
+        a = jax.vmap(self.core.determinants)(x[pair.rows]) * pair.signs[:, None]
+        b = jax.vmap(self.cation.determinants)(x[ion.rows]) * ion.signs[:, None]
+        av, bv = a.sum(1), b.sum(1)
+
+        base = jnp.concatenate(
+            (
+                pair.source(x),
+                pair.features(x, pair.condition(x, av), self.net.params),
+                ion.contract(x, self.axes, bv),
+            )
+        )
+        fa, fb = self.active_factors(x)
         features = jax.vmap(
             lambda y: radial_readout(y, self.net.atoms, self.net.charges)
         )

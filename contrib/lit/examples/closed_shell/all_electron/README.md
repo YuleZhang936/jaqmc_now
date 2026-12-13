@@ -1,5 +1,9 @@
 # Dipole spectra with a residual ion
 
+The [residual expansion study](growth.md) follows four adaptive growth
+rounds on Be and LiH. It measures the best achievable residual at a
+fixed physical strength and isolates the effect of the neutral source.
+
 The [ionic relaxation study](relaxation.md) varies both neural ion
 readouts in Be and LiH. It compares projected spectra with constrained
 solutions of the driven equation on common held-out configurations.

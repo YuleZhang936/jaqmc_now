@@ -3,6 +3,7 @@
 
 """Physical tests for molecular pair channels."""
 
+from dataclasses import replace
 from unittest.mock import patch
 
 import jax
@@ -10,6 +11,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from jaqmc_contrib_lit.config import PacketConfig, ResponseConfig
+from jaqmc_contrib_lit.correction_fields import CorrectionFields, orbital_tangents
 from jaqmc_contrib_lit.fermi_packets import FermiPackets
 from jaqmc_contrib_lit.ground import Ground
 from jaqmc_contrib_lit.ion_relaxation import RelaxedFields
@@ -219,7 +221,9 @@ def test_ionic_readouts_preserve_parent_and_antisymmetry() -> None:
         ion.fit(ResponseConfig(), rng, 77, -14.0, np.array([0.1, 0.4]) + 0.003j)
         parent = jnp.concatenate((pair.values(x), ion.evaluate(x, pair.axes)))
         modes = rng.normal(size=(len(parent) - 1, 2))
-        fields = RelaxedFields(pair, ion, modes, coupling=True)
+        fields = CorrectionFields(
+            RelaxedFields(pair, ion, modes, coupling=True), seed=90, width=8
+        )
         v = fields.values(x)
         np.testing.assert_allclose(v[: len(parent)], parent, atol=1e-13)
         # Equal determinant weights must reconstruct the ionic parts
@@ -230,3 +234,27 @@ def test_ionic_readouts_preserve_parent_and_antisymmetry() -> None:
             np.testing.assert_allclose(
                 fields.values(x[jnp.array(swap)]), -v, atol=1e-12
             )
+
+
+def test_ionic_orbital_tangents_match_weight_perturbations() -> None:
+    with jax.enable_x64():
+        rng = np.random.default_rng(21)
+        x = jnp.asarray(rng.normal(size=(3, 3)))
+        ion = state(x, 1)
+        vector = rng.normal(size=(6, 2, 3))
+        directions = jnp.tile(jnp.asarray(vector[:, :, None, :]), (1, 1, 3, 1))
+        tangent = orbital_tangents(ion, x, directions).reshape(6, 6)
+        dx = jnp.asarray(rng.normal(size=(6, 6)))
+        delta = jnp.einsum("rf,rdj->fdj", dx, vector)
+
+        def shifted(eps: float) -> jax.Array:
+            params = jax.tree.map(lambda x: x, ion.params)
+            weights = params["params"]["orbital_layer"]
+            params["params"]["orbital_layer"] = jax.tree.map(
+                lambda p: p + eps * delta, weights
+            )
+            return replace(ion, params=params).amplitude(x)
+
+        finite = (shifted(1e-6) - shifted(-1e-6)) / 2e-6
+        assert abs(finite) > 1e-9
+        np.testing.assert_allclose((dx * tangent).sum(), finite, rtol=1e-6)

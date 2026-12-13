@@ -302,6 +302,39 @@ resulting equation error. The
 {ghsrc}`contrib/lit/examples/closed_shell/all_electron/relaxation.md`
 comparison separates changes in the span from changes in the solve.
 
+### Expanding a shared response from its residual
+
+The Be and LiH example grows the coupled ionic space at four shifts
+per round. The first command audits the saved results. The second
+regenerates the matrices and spectra using the archived neural models.
+
+```bash
+d=contrib/lit/examples/closed_shell/all_electron
+python "$d/audit_growth.py"
+bash "$d/reproduce_growth.sh" runs/residual_growth
+```
+
+Let $U$ be the retained orthonormal states including the source,
+$Q=1-UU^\dagger$, and $D$ an orthonormal set of neural variations
+orthogonal to $U$. The out-of-space residual at projected amplitudes
+$c(z)$ is $QAUc(z)$. The first two local maxima of the computed
+response receive priority. Pivoted Cholesky of the Gram matrix of
+$QAUc(z)/(\eta\|c(z)\|)$ selects independent residuals from the
+remaining grid. Each selected frequency supplies a complex correction
+
+$$
+ b_z=\arg\min_b \left\|Q(A-z)D b+QAUc(z)\right\|^2 .
+$$
+
+The new space retains $U$ and adds independent real and imaginary
+parts of $D b_z$. The projected Hamiltonian and constrained amplitudes
+are recomputed in the enlarged space. The full driven equation is then
+measured on separate samples. The projected correction cannot guarantee
+a decrease of the independently measured residual after refitting.
+The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/growth.md`
+study includes oscillator strengths, source sensitivity and a
+retrospective test of the residual achievable at a fixed peak intensity.
+
 ### Correlated exponential envelopes and atomic validation
 
 ```bash
