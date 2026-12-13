@@ -3,6 +3,7 @@
 
 """Neural trial directions for residual corrections of a shared response."""
 
+from dataclasses import replace
 from typing import cast
 
 import jax
@@ -11,7 +12,7 @@ import numpy as np
 
 from jaqmc.app.molecule.wavefunction.ferminet import FermiNetWavefunction
 from jaqmc_contrib_lit.ground import Ground
-from jaqmc_contrib_lit.ion_relaxation import RelaxedFields
+from jaqmc_contrib_lit.ion_relaxation import RelaxedFields, radial_readout
 from jaqmc_contrib_lit.nes_packets import PacketNetwork
 from jaqmc_contrib_lit.network import determinant
 
@@ -88,3 +89,74 @@ class CorrectionFields:
         alignment = (r[pair.rows].sum(1) * field[pair.active].sum(1)).sum(-1)
         polar = self.layer.evaluate(x, g * alignment, p.axes)
         return jnp.concatenate((p.values(x), da.ravel(), db.ravel(), active, polar))
+
+
+class NeutralFields:
+    """Scalar neural variations of a neutral state for ground-state refinement."""
+
+    def __init__(self, parent: RelaxedFields, g: Ground, seed: int) -> None:
+        self.parent = parent
+        self.ground = g
+        net = parent.net
+        rng = np.random.default_rng(seed + 901)
+        mix = rng.normal(size=(4, g.model.ndets, 2, net.ne))
+        self.directions = jnp.asarray(np.repeat(mix, net.spins, axis=2))
+        self.scalar = PacketNetwork(
+            net.atoms,
+            net.charges,
+            net.spins,
+            384,
+            seed + 900,
+            environment=True,
+            perimetric=True,
+        )
+        self.scalar.scale = jnp.asarray(1.0)
+
+    def values(self, x: jax.Array) -> jax.Array:
+        """Return both neutral anchors, determinant, radial, orbital and pair terms."""
+        g = self.ground
+        parent = self.parent
+        pair = parent.pair
+        determinants = g.determinants(x)
+        base = determinants.sum()
+        ion = pair.signs * jax.vmap(parent.core.amplitude)(x[pair.rows])
+        return jnp.concatenate(
+            (
+                jnp.stack((base, parent.net.ground.amplitude(x))),
+                determinants,
+                base * radial_readout(x, parent.net.atoms, parent.net.charges),
+                orbital_tangents(g, x, self.directions),
+                self.scalar.evaluate(x, ion),
+            )
+        )
+
+
+def hidden_tangents(state: Ground, x: jax.Array) -> jax.Array:
+    """Return derivatives of the signed amplitude for all FermiNet hidden biases."""
+    params = state.params["params"]
+    backbone = params["backbone_layer"]
+    biases = {
+        name: layer["bias"] for name, layer in backbone.items() if "bias" in layer
+    }
+
+    def amplitude(b: dict[str, jax.Array]) -> jax.Array:
+        updated = {
+            **backbone,
+            **{name: {**backbone[name], "bias": value} for name, value in b.items()},
+        }
+        variables = {**state.params, "params": {**params, "backbone_layer": updated}}
+        return replace(state, params=variables).amplitude(x)
+
+    gradients = jax.grad(amplitude)(biases)
+    return jnp.concatenate([gradients[name].ravel() for name in sorted(gradients)])
+
+
+def hidden_response(parent: RelaxedFields, x: jax.Array) -> jax.Array:
+    """Return hidden ionic variations contracted with the signed active amplitudes."""
+    fa, fb = parent.active_factors(x)
+    pair, ion = parent.pair, parent.ion
+    a = jax.vmap(lambda r: hidden_tangents(parent.core, r))(x[pair.rows])
+    b = jax.vmap(lambda r: hidden_tangents(parent.cation, r))(x[ion.rows])
+    da = (fa * pair.signs[:, None]).T @ a
+    db = (fb * ion.signs[:, None]).T @ b
+    return jnp.concatenate((da.ravel(), db.ravel()))

@@ -11,7 +11,13 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 from jaqmc_contrib_lit.config import PacketConfig, ResponseConfig
-from jaqmc_contrib_lit.correction_fields import CorrectionFields, orbital_tangents
+from jaqmc_contrib_lit.correction_fields import (
+    CorrectionFields,
+    NeutralFields,
+    hidden_response,
+    hidden_tangents,
+    orbital_tangents,
+)
 from jaqmc_contrib_lit.fermi_packets import FermiPackets
 from jaqmc_contrib_lit.ground import Ground
 from jaqmc_contrib_lit.ion_relaxation import RelaxedFields
@@ -224,16 +230,21 @@ def test_ionic_readouts_preserve_parent_and_antisymmetry() -> None:
         fields = CorrectionFields(
             RelaxedFields(pair, ion, modes, coupling=True), seed=90, width=8
         )
-        v = fields.values(x)
+        neutral = NeutralFields(fields.parent, net.ground, seed=28)
+
+        def augmented(y: jax.Array) -> jax.Array:
+            return jnp.concatenate(
+                (fields.values(y), neutral.values(y), hidden_response(fields.parent, y))
+            )
+
+        v = augmented(x)
         np.testing.assert_allclose(v[: len(parent)], parent, atol=1e-13)
         # Equal determinant weights must reconstruct the ionic parts
         # of the full modal expansion, including all exchange signs.
         det = v[len(parent) : len(parent) + 8].reshape(2, 2, 2)
         np.testing.assert_allclose(det.sum((0, 2)), parent[3:] @ modes[2:], atol=1e-12)
         for swap in ([1, 0, 2, 3], [0, 1, 3, 2]):
-            np.testing.assert_allclose(
-                fields.values(x[jnp.array(swap)]), -v, atol=1e-12
-            )
+            np.testing.assert_allclose(augmented(x[jnp.array(swap)]), -v, atol=1e-12)
 
 
 def test_ionic_orbital_tangents_match_weight_perturbations() -> None:
@@ -258,3 +269,26 @@ def test_ionic_orbital_tangents_match_weight_perturbations() -> None:
         finite = (shifted(1e-6) - shifted(-1e-6)) / 2e-6
         assert abs(finite) > 1e-9
         np.testing.assert_allclose((dx * tangent).sum(), finite, rtol=1e-6)
+
+
+def test_hidden_tangents_match_internal_network_perturbations() -> None:
+    with jax.enable_x64():
+        rng = np.random.default_rng(298)
+        x = jnp.asarray(rng.normal(size=(3, 3)))
+        ion = state(x, 1)
+        bias = ion.params["params"]["backbone_layer"]
+        delta = {
+            k: jnp.asarray(rng.normal(size=bias[k]["bias"].shape)) for k in sorted(bias)
+        }
+
+        def amplitude(eps: float) -> jax.Array:
+            params = jax.tree.map(lambda a: a, ion.params)
+            block = params["params"]["backbone_layer"]
+            for k, v in delta.items():
+                block[k]["bias"] += eps * v
+            return replace(ion, params=params).amplitude(x)
+
+        finite = (amplitude(1e-6) - amplitude(-1e-6)) / 2e-6
+        predicted = hidden_tangents(ion, x) @ jnp.concatenate(tuple(delta.values()))
+        assert abs(finite) > 1e-9
+        np.testing.assert_allclose(predicted, finite, rtol=1e-6)

@@ -335,6 +335,30 @@ The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/growth.md`
 study includes oscillator strengths, source sensitivity and a
 retrospective test of the residual achievable at a fixed peak intensity.
 
+### Updating the source and ionic hidden layers
+
+The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/joint.md`
+study separates the effects of a projected neutral correction and
+FermiNet hidden-layer variations. It compares independent measurements
+of both peaks and the full band on Be and LiH.
+
+```bash
+d=contrib/lit/examples/closed_shell/all_electron
+python "$d/audit_joint.py"
+bash "$d/reproduce_joint.sh" runs/joint_response
+```
+
+The scalar projection supplies a new normalized ground function,
+energy zero and dipole source. Derivatives of each signed ionic
+amplitude with respect to hidden biases supply the next trial space.
+Two more growth rounds select corrections at four frequencies each.
+The band solver fixes the low pole amplitudes and shares high-energy
+least-squares solutions across frequencies at common broadening.
+Unresolved shifts receive a direct solve. Its stopping test controls
+numerical error in the sampled linear system. The separate full
+equation residual includes the Hamiltonian action outside the chosen
+space. Both seeds retain large out-of-space errors at the first peak.
+
 ### Correlated exponential envelopes and atomic validation
 
 ```bash

@@ -12,10 +12,8 @@ import jax.numpy as jnp
 import numpy as np
 from audit import DATA, HERE
 from jaqmc_contrib_lit.config import GroundStateConfig
-from jaqmc_contrib_lit.correction_fields import CorrectionFields, orbital_tangents
+from jaqmc_contrib_lit.correction_fields import CorrectionFields, NeutralFields
 from jaqmc_contrib_lit.ground import load_ground
-from jaqmc_contrib_lit.ion_relaxation import radial_readout
-from jaqmc_contrib_lit.nes_packets import PacketNetwork
 from jaqmc_contrib_lit.nes_sampling import molecular_sobol
 from jaqmc_contrib_lit.sampling import batched
 from relax_ions import restore
@@ -38,38 +36,11 @@ def measure(tag: str, source: Path, checkpoint: Path, out: Path) -> None:
         e = fit[f"{key}_energies"]
         energies = np.r_[e[e >= fit["omega"][0]][:2], fit[f"{key}_snapshot_energy"]]
     states = CorrectionFields(parent, seed + 423)
-    rng = np.random.default_rng(seed + 901)
-    mix = rng.normal(size=(4, g.model.ndets, 2, net.ne))
-    directions = jnp.asarray(np.repeat(mix, net.spins, axis=2))
-    scalar = PacketNetwork(
-        net.atoms,
-        net.charges,
-        net.spins,
-        384,
-        seed + 900,
-        environment=True,
-        perimetric=True,
-    )
-    scalar.scale = jnp.asarray(1.0)
-    pair = parent.pair
+    scalar = NeutralFields(parent, g, seed)
     shift = net.shift - g.energy
 
-    def values(x: jax.Array) -> jax.Array:
-        determinants = g.determinants(x)
-        base = determinants.sum()
-        ion = pair.signs * jax.vmap(parent.core.amplitude)(x[pair.rows])
-        return jnp.concatenate(
-            (
-                jnp.stack((base, net.ground.amplitude(x))),
-                determinants,
-                base * radial_readout(x, net.atoms, net.charges),
-                orbital_tangents(g, x, directions),
-                scalar.evaluate(x, ion),
-            )
-        )
-
     def evaluate(x: jax.Array) -> tuple[jax.Array, jax.Array]:
-        v, w = net.action(values, x)
+        v, w = net.action(scalar.values, x)
         return v, w + shift * v
 
     def transitions(x: jax.Array) -> jax.Array:

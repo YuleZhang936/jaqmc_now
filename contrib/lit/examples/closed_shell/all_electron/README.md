@@ -1,5 +1,10 @@
 # Dipole spectra with a residual ion
 
+The [joint source and response study](joint.md) rebuilds the driven
+equation with a corrected neutral, grows the response with FermiNet
+hidden-layer derivatives and tests a shared solver across the band.
+It reports where the full equation fails on fresh configurations.
+
 The [residual expansion study](growth.md) follows four adaptive growth
 rounds on Be and LiH. It measures the best achievable residual at a
 fixed physical strength and isolates the effect of the neutral source.
