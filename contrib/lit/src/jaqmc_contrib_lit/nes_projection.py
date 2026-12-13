@@ -4,6 +4,7 @@
 """Source-preserving overlap truncation and independent NES response validation."""
 
 from dataclasses import dataclass
+from functools import cached_property
 
 import numpy as np
 from scipy import linalg
@@ -171,6 +172,14 @@ class ValidationFields:
     def from_fields(cls, v: np.ndarray, w: np.ndarray) -> "ValidationFields":
         return cls(v, w, v.T @ v, v.T @ w, w.T @ w)
 
+    @cached_property
+    def _reduced(self) -> tuple[np.ndarray, np.ndarray]:
+        # The left orthogonal factor of [V, W] preserves all residual norms.
+        (upper,) = linalg.qr(np.column_stack((self.v, self.w)), mode="r")
+        r = upper[: upper.shape[1]].copy()
+        m = self.v.shape[1]
+        return r[:, :m], r[:, m:]
+
     def measure(
         self, coeff: np.ndarray, z: np.ndarray
     ) -> tuple[np.ndarray, np.ndarray]:
@@ -189,11 +198,15 @@ class ValidationFields:
         norm = form(c, self.overlap, c)
         diagonal = form(c, self.squared, c) + form(u, self.overlap, u)
         residual = diagonal - 2 * form(u, self.action, c)
-        # Re-evaluate near cancellation directly with the original weighted fields.
+        # Re-evaluate near cancellation before squaring. For broad sweeps,
+        # amortize one thin QR across all shifts and independent readouts.
         small = np.flatnonzero(residual <= 1e-8 * diagonal)
+        v, w = self.v, self.w
+        if len(small) > v.shape[1] and len(v) > 2 * v.shape[1]:
+            v, w = self._reduced
         for offset in range(0, len(small), 32):
             idx = small[offset : offset + 32]
-            diff = self.w[:, :m] @ c[:, idx] - self.v[:, :m] @ u[:, idx]
+            diff = w[:, :m] @ c[:, idx] - v[:, :m] @ u[:, idx]
             residual[idx] = (abs(diff) ** 2).sum(0)
         mass = np.diag(self.overlap)[:axes]
         return norm.reshape(n, axes), np.sqrt(residual.reshape(n, axes) / mass)

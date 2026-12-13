@@ -1,5 +1,12 @@
 # Molecular LIT
 
+## Neural response from one ground state
+
+The [six-system study](examples/closed_shell/neural_packets/README.md)
+fits the ground from molecular geometry and trains the dipole response
+directly. The [method guide](docs/index.md#one-ground-state-and-a-shared-neural-response)
+describes the real-space approximation and its limitations.
+
 ## Neural response from ten NES states
 
 The [paired initialization experiment](examples/closed_shell/nes_packets/README.md)

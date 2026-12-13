@@ -3,8 +3,6 @@
 
 """Shared two-stream NES amplitudes and their frozen orbital derivatives."""
 
-from collections.abc import Callable
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -47,7 +45,6 @@ class NESNetwork(CoulombHamiltonian):
         self.features = MoleculeFeatures()
         self.channels = [slice(0, spins[0]), slice(spins[0], self.ne)]
         self.channels = [s for s in self.channels if s.stop > s.start]
-        self.spin_target = abs(spins[0] - spins[1]) / 2
 
     def initialize(self, rng: np.random.Generator) -> dict:
         opt = self.opt
@@ -252,15 +249,6 @@ class NESNetwork(CoulombHamiltonian):
             ground = (ground + (psi[2] + psi[3]) / 2) / 2
             response = (response - (columns[2] + columns[3]) / 2) / 2
         return ground, response
-
-    def spin_squared(
-        self, fun: Callable[[jax.Array], jax.Array], x: jax.Array, value: jax.Array
-    ) -> jax.Array:
-        result = (self.spin_target**2 + self.ne / 2) * value
-        for i in range(self.spins[0]):
-            for j in range(self.spins[0], self.ne):
-                result = result - fun(x.at[i].set(x[j]).at[j].set(x[i]))
-        return result
 
     def training_fields(self, p: dict, x: jax.Array) -> tuple[jax.Array, jax.Array]:
         def states(y: jax.Array) -> jax.Array:

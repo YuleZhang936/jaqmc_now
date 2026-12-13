@@ -51,6 +51,14 @@ class LITWorkflow(Workflow):
             if cfg.ground.checkpoint_path or cfg.ground.energy is not None:
                 raise ValueError("CISD infers the ground from lit.cisd.system")
             return
+        if cfg.method == "neural_packets":
+            if cfg.ground.checkpoint_path or cfg.ground.energy is not None:
+                raise ValueError("Neural packets fit the ground from lit.packet.system")
+            if cfg.response.fit_samples < len(self.axes) * (
+                1 + cfg.packet.packet_width
+            ):
+                raise ValueError("Too few fit samples for the dipole features")
+            return
         if cfg.method == "nes_vmc":
             self._validate_nes()
             return
@@ -148,6 +156,10 @@ class LITWorkflow(Workflow):
                 from jaqmc_contrib_lit.cisd_response import run_cisd
 
                 payload = run_cisd(cfg.cisd, self.omega, self.axes, cfg.eta)
+            elif cfg.method == "neural_packets":
+                from jaqmc_contrib_lit.packet_run import run_packets
+
+                payload = run_packets(cfg, self.omega, self.axes, seed)
             elif cfg.method == "nes_vmc":
                 from jaqmc_contrib_lit.nes_run import run_nes
 

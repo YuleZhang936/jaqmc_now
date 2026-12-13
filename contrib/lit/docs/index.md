@@ -1,5 +1,77 @@
 # Frequency-shared molecular LIT
 
+## One ground state and a shared neural response
+
+`neural_packets` starts from geometry and electron populations. The
+following example fits one scalar ground state, optimizes a vector
+response network over 16 frequencies, and measures 1,201 points.
+
+```bash
+uv sync --package jaqmc-contrib-lit
+source .venv/bin/activate
+data=contrib/lit/examples/closed_shell/neural_packets
+jaqmc lit run --yml "$data/h2.yml" lit.packet.environment=true \
+  workflow.save_path=runs/h2_packets
+python "$data/audit.py"
+```
+
+The audit reads archived calculations. The inputs, comparisons on five
+molecules and He, and instructions for collecting fresh spectra are in
+{ghsrc}`contrib/lit/examples/closed_shell/neural_packets`.
+
+`lit.packet.system` specifies an all-electron Coulomb system in bohr.
+The solver uses no electronic checkpoint, HF regression, Gaussian orbital
+integrals or trained excited states. The scalar features are a compact
+subset of the randomly initialized sine network described under
+[neural response training](#training-a-neural-dipole-response-across-a-band).
+A variational linear readout selects the lowest state on a dedicated
+scrambled Sobol sample. The scalar hidden weights stay fixed. The
+Hamiltonian estimate orders the retained directions by increasing
+squared action about a preliminary ground energy to reduce sensitivity
+to noisy high-energy columns. Finite quadrature can violate the energy
+upper bound. `ground_validation` records independent energy shifts,
+mean squared defects about the fitted energy, spin and source overlap.
+
+The active pair is symmetric under exchange in a two-electron singlet.
+One occupied spin channel uses a single active electron. For larger spin
+blocks, the lowest one-body orbitals from a separate Coulomb calculation
+supply signed spectator minors. These orbitals use nucleus-centered
+Slater s and p functions with decay rates $Z_A/k$ for
+$k=1,\ldots,\max(N_\uparrow,N_\downarrow)-1$. The many-electron
+Hamiltonian still acts on every electron. Freezing these rows limits
+core relaxation and correlation. Open-shell spin purity, orbital
+truncation and the sampling variance require independent checks.
+
+With `lit.packet.environment=true`, let $w_A=Z_A/\sum_B Z_B$,
+$C=\sum_A w_A R_A$, and
+$d_{iA}=r_{iA}-\sum_B w_B r_{iB}$. The sine phase gains the
+unweighted mean of $d_{iA}$ for each active electron and the covariance
+$\sum_A w_A d_{iA}d_{jA}$. The vector readout also mixes in
+$\sum_A w_A d_{iA}(R_A-C)$ and the displacement of the unweighted nuclear
+center from $C$. These terms distinguish the two ends of a polar molecule
+and transform with the nuclear positions. The default is false. For a
+single nucleus the extra moments vanish.
+
+The frozen ground supplies centered sources. Its total electronic position
+is estimated on the ground sample. For an inversion-symmetric system with
+no spectator rows, symmetry fixes this center exactly. The response uses
+one source and `packet_width` additional columns per axis. Only the response
+hidden weights train with the shared correction-vector objective.
+`lit.packet` sets `packet_width`, `packet_steps`, `packet_rate`,
+`packet_shifts`, `pilot_samples` and `rank_tolerance`.
+`lit.response.fit_samples` sets the size of each of the ground, optional
+one-body, and two independent response fits. The pooled estimator uses
+the mean matrices. Each of `blind_groups` fresh scrambles contains
+`blind_samples` configurations. Near cancellation the validator takes
+the norm before squaring, reusing a thin QR factor of the combined
+amplitude and action matrices when many frequencies require this check.
+
+The primary output is the independently measured `signed_lit` in
+`lit_spectrum.npz`. `equation_relative_residual` tests the full equation
+for the fitted source, and `protocol_passed` checks the joint precision
+criteria. The residual omits the error in the supplied ground and
+source. A good peak match alone cannot certify the full spectrum.
+
 ## Molecular spectra from singles and doubles
 
 The `cisd` method computes the dipole response from the molecular geometry

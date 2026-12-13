@@ -12,18 +12,43 @@ import optax
 
 from jaqmc_contrib_lit.nes_packets import PacketNetwork, packet_objective
 from jaqmc_contrib_lit.nes_sampling import NESFields, atomic_sobol, molecular_sobol
+from jaqmc_contrib_lit.packet_ground import PacketFields
 from jaqmc_contrib_lit.sampling import batched
 
 logger = logging.getLogger(__name__)
 
 
+def _pilot(
+    fields: NESFields | PacketFields, rng: np.random.Generator, batch_size: int
+) -> tuple[np.ndarray, jax.Array, jax.Array, jax.Array]:
+    net = fields.net
+    opt = net.opt
+    if (
+        isinstance(fields, NESFields)
+        and fields.net.opt.integration != "molecular_sobol"
+    ):
+        x, logq = atomic_sobol(fields.net, rng, opt.pilot_samples)
+    else:
+        x, logq = molecular_sobol(net, rng, opt.pilot_samples)
+    weight = jnp.asarray(np.exp(-logq[:, None] / 2) / np.sqrt(len(x)))
+
+    def fixed(y: jax.Array) -> tuple[jax.Array, jax.Array]:
+        return net.action(fields.pilot_values, y)
+
+    v, h = batched(jax.jit(jax.vmap(fixed)), x, batch_size)
+    scale = weight / jnp.linalg.norm(weight[:, 0] * v[:, 0])
+    fixed_v = v[:, 1:] * scale
+    fixed_w = h[:, 1:] * scale - fields.root.energy * fixed_v
+    return x, scale, fixed_v, fixed_w
+
+
 def train_packets(
-    fields: NESFields,
+    fields: NESFields | PacketFields,
     z: np.ndarray,
     rng: np.random.Generator,
     batch_size: int,
 ) -> dict:
-    """Train only the dipole features, keeping the ground and NES states frozen.
+    """Train only the dipole features, keeping the ground and any seed states frozen.
 
     Returns:
         Initial parameters, training history and shifts. The packet layer
@@ -43,23 +68,13 @@ def train_packets(
     result = dict(packet_initial=np.asarray(initial), packet_omega=shifts)
     if opt.packet_steps == 0:
         return result
-    sample = molecular_sobol if opt.integration == "molecular_sobol" else atomic_sobol
-    x, logq = sample(net, rng, opt.pilot_samples)
-    weight = jnp.asarray(np.exp(-logq[:, None] / 2) / np.sqrt(len(x)))
+    x, scale, fixed_v, fixed_w = _pilot(fields, rng, batch_size)
     ns = len(fields.axes)
-
-    def fixed(y: jax.Array) -> tuple[jax.Array, jax.Array]:
-        return net.action(fields.pilot_values, y)
-
-    v, h = batched(jax.jit(jax.vmap(fixed)), x, batch_size)
-    scale = weight / jnp.linalg.norm(weight[:, 0] * v[:, 0])
-    fixed_v = v[:, 1:] * scale
-    fixed_w = h[:, 1:] * scale - fields.root.energy * fixed_v
 
     def loss(params: jax.Array, positions: jax.Array) -> jax.Array:
         def values(y: jax.Array) -> jax.Array:
             return packet.evaluate(
-                y, net.spectator_minors(fields.p, y), fields.axes, params=params
+                y, fields.packet_minors(y), fields.axes, params=params
             )
 
         extra, action = jax.lax.map(

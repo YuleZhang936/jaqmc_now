@@ -66,6 +66,16 @@ class CoulombHamiltonian:
         self.atoms = atoms
         self.charges = charges
         self.shift = shift
+        self.spin_target = abs(spins[0] - spins[1]) / 2
+
+    def spin_squared(
+        self, fun: Callable[[jax.Array], jax.Array], x: jax.Array, value: jax.Array
+    ) -> jax.Array:
+        result = (self.spin_target**2 + self.ne / 2) * value
+        for i in range(self.spins[0]):
+            for j in range(self.spins[0], self.ne):
+                result = result - fun(x.at[i].set(x[j]).at[j].set(x[i]))
+        return result
 
     def potential(self, x: jax.Array) -> jax.Array:
         nuclei = self.atoms

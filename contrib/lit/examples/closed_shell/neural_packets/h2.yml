@@ -1,0 +1,19 @@
+workflow: {seed: 3842}
+lit:
+  method: neural_packets
+  axes: z
+  eta: 0.003
+  omega: {minimum: 0.4, maximum: 0.7, points: 1201}
+  packet:
+    system:
+      atoms:
+      - symbol: H
+        coords: [0, 0, -0.7]
+      - symbol: H
+        coords: [0, 0, 0.7]
+    packet_width: 192
+    packet_steps: 100
+    packet_shifts: 16
+    pilot_samples: 8192
+    rank_tolerance: 1.0e-11
+  response: {fit_samples: 131072, blind_samples: 65536, blind_groups: 5, batch_size: 1024}

@@ -18,6 +18,8 @@ class PacketNetwork:
         spins: tuple[int, int],
         width: int,
         seed: int,
+        *,
+        environment: bool = False,
     ) -> None:
         self.atoms = atoms
         self.weights = charges / charges.sum()
@@ -46,6 +48,11 @@ class PacketNetwork:
         p[start:, 5] = 0
         p[start:, 1] = rng.uniform(0, 1, width - start)
         p[start:, 2:4] = 0
+        self.environment = environment and len(atoms) > 1
+        if self.environment:
+            # Two signed distances, one pair covariance, two vector weights.
+            extra = rng.normal(size=(width, 5)) * np.array([1.5, 1.5, 0.35, 1.0, 1.0])
+            p = np.column_stack((p, extra))
         self.even = jnp.asarray(p[:start])
         self.odd = jnp.asarray(p)
 
@@ -76,10 +83,24 @@ class PacketNetwork:
         if len(self.atoms) > 1:
             spread = ((distance - mean[:, None]) ** 2 @ self.weights)[:, None]
             phase += spread[self.i] * p[:, 6] + spread[self.j] * p[:, 7]
+        if self.environment:
+            delta = distance - mean[:, None]
+            polar = delta.mean(1, keepdims=True)
+            covariance = (delta[self.i] * delta[self.j]) @ self.weights
+            phase += polar[self.i] * p[:, 8] + polar[self.j] * p[:, 9]
+            phase += covariance[:, None] * p[:, 10]
         features = jnp.sin(phase) * jnp.exp(-decay) * minors[:, None]
         if axes is None:
             return features.sum(0)
-        return ((x - self.center)[self.i][:, axes].T @ features).ravel()
+        vector = (x - self.center)[self.i][:, axes].T @ features
+        if self.environment:
+            moment = ((distance - mean[:, None]) * self.weights) @ (
+                self.atoms - self.center
+            )
+            polar_axis = (self.atoms.mean(0) - self.center)[axes]
+            vector += (moment[self.i][:, axes].T @ features) * p[:, 11]
+            vector += polar_axis[:, None] * features.sum(0) * p[:, 12]
+        return vector.ravel()
 
 
 def packet_objective(

@@ -629,3 +629,18 @@ def test_residual_split_in_the_retained_validation_metric() -> None:
         response_defect(
             Ritz(model.energy, u[::-1], model.dipoles), z, v.T @ v, v.T @ w, w.T @ w
         )
+
+
+def test_small_residuals_across_a_band_and_multiple_prefixes() -> None:
+    rng = np.random.default_rng(55)
+    v = rng.normal(size=(512, 11))
+    energy = np.linspace(0.1, 1.1, 11)
+    w = v * energy + rng.normal(scale=1e-7, size=v.shape)
+    fields = ValidationFields.from_fields(v, w)
+    z = np.linspace(0.05, 0.35, 51) + 0.003j
+    for m in (6, 11):
+        c = np.eye(m, 2) / (energy[None, :m, None] - z[:, None, None])
+        _, rho = fields.measure(c, z)
+        direct = w[:, :m] @ c - (v[:, :m] @ c) * z[:, None, None] - v[:, :2]
+        expected = np.linalg.norm(direct, axis=1) / np.linalg.norm(v[:, :2], axis=0)
+        np.testing.assert_allclose(rho, expected, rtol=1e-8)

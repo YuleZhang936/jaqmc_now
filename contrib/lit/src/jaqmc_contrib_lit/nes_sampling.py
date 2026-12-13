@@ -3,6 +3,7 @@
 
 """Independent, single-configuration inference for frozen NES ensembles."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import jax
@@ -16,6 +17,7 @@ from jaqmc_contrib_lit.config import ResponseConfig
 from jaqmc_contrib_lit.nes import NESNetwork
 from jaqmc_contrib_lit.nes_projection import action_ordered_projection, nes_projection
 from jaqmc_contrib_lit.nes_training import initial_positions
+from jaqmc_contrib_lit.network import CoulombHamiltonian
 from jaqmc_contrib_lit.sampling import (
     Chains,
     Density,
@@ -68,7 +70,7 @@ def atomic_sobol(
 
 
 def molecular_sobol(
-    net: NESNetwork, rng: np.random.Generator, count: int
+    net: CoulombHamiltonian, rng: np.random.Generator, count: int
 ) -> tuple[np.ndarray, np.ndarray]:
     """Sample one diffuse electron and compact electrons around random nuclei.
 
@@ -260,6 +262,9 @@ class NESFields:
             columns = jnp.concatenate((columns, extra))
         return self.with_sources(psi, x, columns)
 
+    def packet_minors(self, x: jax.Array) -> jax.Array:
+        return self.net.spectator_minors(self.p, x)
+
     def pilot_values(self, x: jax.Array) -> jax.Array:
         """Return the ground, sources and original states for the pilot density."""
         psi, states = self.net.frozen_amplitudes(self.p, x, derivatives=False)
@@ -352,11 +357,25 @@ class NESPool:
 
     def draw(self, count: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         x, logq = self.positions(count)
-        v, w, spin = batched(self.fields.fields_batch, x, self.opt.batch_size)
-        weight = np.exp(-logq / 2)
-        den = linalg.norm(v[:, 0] * weight)
-        if not np.isfinite(den) or den <= 0:
-            raise FloatingPointError("Unresolved frozen ground normalization")
-        for a in (v, w, spin):
-            a[:] *= (weight / den)[:, None]
-        return v, w, spin, x
+        return weighted_fields(self.fields.fields_batch, x, logq, self.opt.batch_size)
+
+
+def weighted_fields(
+    evaluate: Callable, x: np.ndarray, logq: np.ndarray, batch_size: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Normalize all weighted fields by the same measured ground norm.
+
+    Returns:
+        Amplitudes, Hamiltonian and spin actions, and original configurations.
+
+    Raises:
+        FloatingPointError: The measured ground norm is zero or nonfinite.
+    """
+    v, w, spin = batched(evaluate, x, batch_size)
+    weight = np.exp(-logq / 2)
+    den = linalg.norm(v[:, 0] * weight)
+    if not np.isfinite(den) or den <= 0:
+        raise FloatingPointError("Unresolved frozen ground normalization")
+    for a in (v, w, spin):
+        a[:] *= (weight / den)[:, None]
+    return v, w, spin, x

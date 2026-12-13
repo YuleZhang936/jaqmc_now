@@ -150,6 +150,31 @@ class FrequencyTrainingConfig:
 
 
 @configurable_dataclass
+class PacketConfig:
+    """Single-ground real-space neural dipole response.
+
+    Args:
+        system: All-electron molecular geometry and spin populations.
+        environment: Couple the active pair to signed nuclear distance moments.
+        packet_width: Dipole features per axis. Two thirds seed the scalar layer.
+        packet_steps: Adam updates, or zero for the frozen-feature control.
+        packet_rate: Initial hidden-layer learning rate.
+        packet_shifts: Uniform training shifts over the requested band.
+        pilot_samples: Independent Sobol points for optimizing the hidden layer.
+        rank_tolerance: Relative cutoff on normalized feature overlap eigenvalues.
+    """
+
+    system: MoleculeConfig = field(default_factory=MoleculeConfig)
+    environment: bool = False
+    packet_width: int = Field(default=192, ge=3)
+    packet_steps: int = Field(default=100, ge=0)
+    packet_rate: float = Field(default=0.002, gt=0, allow_inf_nan=False)
+    packet_shifts: int = Field(default=16, ge=2)
+    pilot_samples: int = Field(default=8192, ge=2)
+    rank_tolerance: float = Field(default=1e-11, gt=0, lt=1)
+
+
+@configurable_dataclass
 class NESConfig:
     """Static natural excited states and frozen last-layer response.
 
@@ -371,6 +396,7 @@ class LITConfig:
     Args:
         method: Molecular response solver.
         cisd: Molecular singles and doubles spectrum settings.
+        packet: Single-ground neural response options.
         nes: Static multistate wavefunction and training options.
         frequency: Joint two-stage training and validation options.
         axes: Cartesian diagonal views to include in the spectrum archive.
@@ -381,9 +407,15 @@ class LITConfig:
     """
 
     method: Literal[
-        "cisd", "nes_vmc", "frequency_galerkin", "orbital_tangent", "neural_galerkin"
+        "cisd",
+        "neural_packets",
+        "nes_vmc",
+        "frequency_galerkin",
+        "orbital_tangent",
+        "neural_galerkin",
     ] = "frequency_galerkin"
     cisd: CISDConfig = field(default_factory=CISDConfig)
+    packet: PacketConfig = field(default_factory=PacketConfig)
     nes: NESConfig = field(default_factory=NESConfig)
     frequency: FrequencyTrainingConfig = field(default_factory=FrequencyTrainingConfig)
     axes: str = "xyz"

@@ -27,25 +27,32 @@ from jaqmc_contrib_lit.nes_sampling import NESFields, NESPool, infer_ground
 from jaqmc_contrib_lit.nes_screening import screen_derivatives
 from jaqmc_contrib_lit.nes_training import frozen_parameters
 from jaqmc_contrib_lit.orbital import Ritz
+from jaqmc_contrib_lit.packet_ground import PacketPool
 from jaqmc_contrib_lit.sampling import Guide
 
 logger = logging.getLogger(__name__)
 
 
-def _fit_matrices(pool: NESPool, z: np.ndarray, result: dict) -> tuple[str, ...]:
-    opt = pool.fields.net.opt
+def _fit_matrices(
+    pool: NESPool | PacketPool,
+    z: np.ndarray,
+    result: dict,
+    *,
+    folded: bool,
+    extended: bool,
+) -> tuple[str, ...]:
     center = (z[0].real + z[-1].real) / 2
     half_width = (z[-1].real - z[0].real) / 2
-    if opt.folded_spectrum:
+    if folded:
         result.update(folded_center=center, folded_half_width=half_width)
     for name in ("fit", "refit"):
         v, w, _, _x = pool.draw(pool.opt.fit_samples)
         v, w = v[:, 1:], w[:, 1:]
         s, action = v.T @ v, v.T @ w
-        if opt.folded_spectrum:
+        if folded:
             w -= center * v
             result[f"{name}_shifted_gram"] = w.T @ w
-        elif opt.extended_response:
+        elif extended:
             result[f"{name}_squared"] = w.T @ w
         del v, w
         result[f"{name}_overlap"] = s
@@ -54,9 +61,9 @@ def _fit_matrices(pool: NESPool, z: np.ndarray, result: dict) -> tuple[str, ...]
             action
         )
     names: tuple[str, ...] = ("fit", "refit")
-    if opt.folded_spectrum or opt.extended_response:
+    if folded or extended:
         names += ("pooled",)
-        gram = "shifted_gram" if opt.folded_spectrum else "squared"
+        gram = "shifted_gram" if folded else "squared"
         for key in ("overlap", "action", gram):
             result[f"pooled_{key}"] = (
                 result[f"fit_{key}"] + result[f"refit_{key}"]
@@ -65,12 +72,14 @@ def _fit_matrices(pool: NESPool, z: np.ndarray, result: dict) -> tuple[str, ...]
 
 
 def fit_response(
-    pool: NESPool, z: np.ndarray, ends: tuple[int, ...], result: dict
+    pool: NESPool | PacketPool, z: np.ndarray, ends: tuple[int, ...], result: dict
 ) -> dict[str, Ritz]:
     """Return prefix models from independent fits and an optional pooled fit."""
     ns = len(pool.fields.axes)
     opt = pool.fields.net.opt
-    names = _fit_matrices(pool, z, result)
+    folded = isinstance(pool, NESPool) and pool.fields.net.opt.folded_spectrum
+    extended = isinstance(pool, PacketPool) or pool.fields.net.opt.extended_response
+    names = _fit_matrices(pool, z, result, folded=folded, extended=extended)
     half_width = (z[-1].real - z[0].real) / 2
     fitted = [
         nested_projections(
@@ -94,7 +103,7 @@ def fit_response(
         )
         for name, parent in zip(names, parents, strict=True):
             label = prefix + name
-            if opt.folded_spectrum:
+            if folded:
                 result[f"{label}_parent_rank"] = len(parent.energy)
                 model, values = folded_projection(
                     parent, result[f"{name}_shifted_gram"], half_width
@@ -102,7 +111,7 @@ def fit_response(
                 result[f"{label}_folded_values"] = values
                 if not len(values):
                     logger.warning("NES %s has no window modes, only sources", label)
-            elif opt.extended_response:
+            elif extended:
                 model = action_ordered_projection(
                     parent, result[f"{name}_action"], result[f"{name}_squared"]
                 )
@@ -110,7 +119,7 @@ def fit_response(
                 model = parent
             models[label] = model
             logger.info(
-                "NES %s retained %d of %d columns", label, len(model.energy), end
+                "LIT %s retained %d of %d columns", label, len(model.energy), end
             )
             result.update(
                 {
@@ -164,7 +173,7 @@ def spin_diagnostics(
 
 
 def validate(
-    pool: NESPool, models: dict[str, Ritz], z: np.ndarray, result: dict
+    pool: NESPool | PacketPool, models: dict[str, Ritz], z: np.ndarray, result: dict
 ) -> None:
     opt = pool.opt
     ns = len(pool.fields.axes)
@@ -174,8 +183,10 @@ def validate(
     }
     spin_stats: dict[str, list] = {name: [] for name in models}
     measurements, sources, ground_stats, ess = [], [], [], []
-    dz = np.asarray(pool.fields.net.opt.diagnostic_omega) + 1j * z[0].imag
-    diagnostic = diagnostic_fit(pool, models, dz, result) if len(dz) else []
+    diagnostic = []
+    if isinstance(pool, NESPool) and pool.fields.net.opt.diagnostic_omega:
+        dz = np.asarray(pool.fields.net.opt.diagnostic_omega) + 1j * z[0].imag
+        diagnostic = diagnostic_fit(pool, models, dz, result)
     diagnostic_values = []
     digest = hashlib.sha256()
     for group in range(opt.blind_groups):
@@ -210,7 +221,7 @@ def validate(
         if diagnostic:
             diagnostic_values.append([blind.measure(c, dz) for c in diagnostic])
         measurements.append(measures)
-        logger.info("NES blind group %d/%d evaluated", group + 1, opt.blind_groups)
+        logger.info("LIT blind group %d/%d evaluated", group + 1, opt.blind_groups)
     for label, stats in spin_stats.items():
         result[f"{label}_validation_ritz"] = np.asarray(stats)
     result.update(
@@ -250,7 +261,7 @@ def validate(
             )
         )
     except ValueError as exc:
-        logger.warning("NES residual decomposition unavailable: %s", exc)
+        logger.warning("LIT residual decomposition unavailable: %s", exc)
     data = np.asarray(measurements)
     result.update(
         response_statistics(
