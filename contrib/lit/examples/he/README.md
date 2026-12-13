@@ -14,6 +14,8 @@ results, tables, reports, or figures are checked in.
 - `scripts/run_calculation.sh`: ground-state and LIT GPU calculation.
 - `scripts/reproduce_postprocessing.sh`: inversion, tables, report, and figures.
 - `scripts/post.py`: deterministic report and plotting code.
+- `scripts/nes_states.py` computes the projected state-only control on the
+  saved derivative samples.
 
 The shell scripts write under `runs/he_lit` by default. Set
 `JAQMC_LIT_RUN_ROOT` to use a different output directory.
@@ -70,6 +72,35 @@ and prefixes of 512, 1,024 and 2,048 second derivatives on common samples.
 The preset specifies 50,000 updates and 20,480 joint walkers for a fresh
 training run without overrides. The [method guide](../../docs/index.md#second-order-screening)
 describes the screening cost, archive keys and held-out residuals.
+
+## Compare singlet and odd-parity response spaces
+
+With a saved ten-state network the same calculation can be repeated
+for all three symmetry settings without further training.
+
+```bash
+for sector in none singlet singlet_odd; do
+  jaqmc lit run --yml contrib/lit/examples/he/config/nes_second.yml \
+    lit.nes.checkpoint=runs/he_nes_second/nes_network.npz \
+    lit.nes.projection="$sector" lit.nes.diagnostic_samples=65536 \
+    workflow.save_path="runs/he_$sector"
+  python contrib/lit/examples/he/scripts/nes_states.py \
+    --checkpoint runs/he_nes_second/nes_network.npz \
+    --spectrum "runs/he_$sector/lit_spectrum.npz" \
+    --output "runs/he_$sector/states.csv"
+done
+```
+
+The [projection guide](../../docs/index.md#symmetry-projection-of-a-frozen-network)
+explains how the ground and derivative columns transform. In particular,
+the raw roots in the odd-response run describe the even ground sector.
+The dipole spectrum and its spin diagnostics come from the odd sector.
+The control contracts the first derivatives with the saved orbital
+weights to recover the ten response-sector amplitudes. It fits them
+alongside the source using the archived overlap and action matrices.
+`states.csv` contains the validation norm squared and relative full
+residual for both fits at each frequency. The checkpoint must be the
+one used for that spectrum.
 
 ## Run the static five-state calculation
 

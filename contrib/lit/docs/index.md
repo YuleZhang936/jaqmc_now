@@ -46,6 +46,45 @@ The lowest root with $\langle S^2\rangle$ within $S+1$ of $S(S+1)$
 defines $g$ and $E_0$. The archived spin and variance diagnostics
 measure how well this approximate root represents the ground state.
 
+### Symmetry projection of a frozen network
+
+Two-electron systems with one electron of each spin support an exact
+spatial singlet projection. The following comparison keeps the same
+ten-state checkpoint for both response calculations.
+
+```bash
+for sector in singlet singlet_odd; do
+  jaqmc lit run --yml contrib/lit/examples/he/config/nes_second.yml \
+    lit.nes.checkpoint=runs/he_nes_second/nes_network.npz \
+    lit.nes.projection="$sector" lit.nes.diagnostic_samples=65536 \
+    workflow.save_path="runs/he_$sector"
+done
+```
+
+The default `lit.nes.projection=none` leaves the amplitudes unchanged.
+With `singlet`, the spatial amplitude for fixed spin labels is
+$P_s f(r_1,r_2)=[f(r_1,r_2)+f(r_2,r_1)]/2$. For a single nucleus
+at $R$, `singlet_odd` also projects under simultaneous inversion
+$I_R:r_i\mapsto 2R-r_i$. Ground inference uses $(1+I_R)P_s/2$ and
+the response uses $(1-I_R)P_s/2$. The exact dipole center is $2R$,
+so each source $(2R_q-r_{1q}-r_{2q})g$ is odd. This projection fixes
+spin and parity and leaves the orbital angular momentum unrestricted.
+
+The spin penalty still applies only during training. Inference draws
+from the original state mixture and solves for the physical ground in
+the projected span, dropping numerically null overlap directions.
+`raw_energies` and `raw_spins` describe this ground sector and may
+have fewer entries than the checkpoint has states. The response-sector
+projection is applied to the pilot states and both derivative orders
+before evaluating the coordinate Laplacian, selection and integration.
+Contraction with the orbital weights therefore recovers response-sector
+states, which can have different parity from the ground.
+
+The spectrum archive records `projection`. Each projection has its
+own ground estimate, pilot ranking and integration density. Within a
+run all derivative prefixes share the same samples. Across runs the
+same seed and sample counts do not imply identical configurations.
+
 ### Frozen derivative basis
 
 The columns are the centered sources $\Phi_q=(D_q-\langle D_q\rangle)g$

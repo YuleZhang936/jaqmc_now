@@ -58,7 +58,7 @@ def infer_ground(
 
     def fields(x: jax.Array) -> tuple:
         def psi(r: jax.Array) -> jax.Array:
-            return net.states(p, r)
+            return net.frozen_amplitudes(p, r, derivatives=False)[0]
 
         v, w = net.action(psi, x)
         return v, w, net.spin_squared(psi, x, v)
@@ -78,10 +78,22 @@ def infer_ground(
         col * scale for col in batched(jax.jit(jax.vmap(fields)), x, opt.batch_size)
     )
     s, h = v.T @ v, v.T @ w
-    condition = np.linalg.cond(s)
-    if condition * np.finfo(float).eps >= 1:
-        raise ValueError("Unresolved raw NES overlap")
-    energies, u = linalg.eigh((h + h.T) / 2, s)
+    if net.opt.projection == "none":
+        condition = np.linalg.cond(s)
+        if condition * np.finfo(float).eps >= 1:
+            raise ValueError("Unresolved raw NES overlap")
+        energies, u = linalg.eigh((h + h.T) / 2, s)
+    else:
+        # Projection can annihilate a whole state or make two states identical.
+        values, vectors = linalg.eigh(s)
+        keep = values > np.finfo(float).eps * len(s) * values[-1]
+        if not keep.any():
+            raise ValueError("Empty projected NES ground space")
+        condition = values[-1] / values[keep][0]
+        basis = vectors[:, keep] / np.sqrt(values[keep])
+        reduced = basis.T @ h @ basis
+        energies, rotation = linalg.eigh((reduced + reduced.T) / 2)
+        u = basis @ rotation
     spins = (u * ((v.T @ spin) @ u)).sum(0)
     target_spin = net.spin_target * (net.spin_target + 1)
     roots = np.flatnonzero(abs(spins - target_spin) < net.spin_target + 1)
@@ -90,6 +102,9 @@ def infer_ground(
     i = roots[0]
     g2 = (v @ u[:, i]) ** 2
     center = g2 @ x.sum(1) / g2.sum()
+    if net.opt.projection == "singlet_odd":
+        # A sampled center would inject a spurious even component in the source.
+        center = net.ne * np.asarray(net.atoms[0])
     return GroundRoot(energies[i], u[:, i], center, energies, spins, condition)
 
 
@@ -113,13 +128,13 @@ class NESFields:
         self.fields_batch = jax.jit(jax.vmap(self.fields))
 
     def values(self, x: jax.Array) -> jax.Array:
-        psi, columns = self.net.amplitudes(self.p, x, self.second)
+        psi, columns = self.net.frozen_amplitudes(self.p, x, self.second)
         return self.with_sources(psi, x, columns)
 
     def pilot_values(self, x: jax.Array) -> jax.Array:
         """Return the ground, sources and original states for the pilot density."""
-        psi = self.net.states(self.p, x)
-        return self.with_sources(psi, x, psi)
+        psi, states = self.net.frozen_amplitudes(self.p, x, derivatives=False)
+        return self.with_sources(psi, x, states)
 
     def with_sources(
         self, psi: jax.Array, x: jax.Array, columns: jax.Array

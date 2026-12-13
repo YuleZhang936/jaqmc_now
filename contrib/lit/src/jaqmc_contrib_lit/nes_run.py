@@ -235,6 +235,7 @@ def run_nes(
         **screening,
         stage_second_order_columns=np.repeat(np.asarray(ends) - first, 2),
         method="nes_vmc",
+        projection=cfg.nes.projection,
         electrons=net.spins,
         ground_step=len(history),
         ground_energy=root.energy,

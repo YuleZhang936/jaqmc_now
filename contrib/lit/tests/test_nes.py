@@ -7,7 +7,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from jaqmc_contrib_lit.config import NESConfig
+from jaqmc_contrib_lit.config import NESConfig, ResponseConfig
 from jaqmc_contrib_lit.nes import NESNetwork, nes_energy, nes_score
 from jaqmc_contrib_lit.nes_projection import (
     ValidationFields,
@@ -15,10 +15,12 @@ from jaqmc_contrib_lit.nes_projection import (
     nes_projection,
     nested_projections,
 )
-from jaqmc_contrib_lit.nes_sampling import GroundRoot, NESFields
+from jaqmc_contrib_lit.nes_sampling import GroundRoot, NESFields, infer_ground
 from jaqmc_contrib_lit.nes_screening import graph_pivots
 from jaqmc_contrib_lit.nes_training import ordered_occupations
+from jaqmc_contrib_lit.sampling import Guide
 
+from jaqmc.app.molecule.config import AtomConfig, MoleculeConfig
 from jaqmc.app.molecule.config.atom import AtomBuilder
 
 
@@ -125,6 +127,92 @@ def test_physical_source_and_derivative_action() -> None:
         np.testing.assert_allclose(
             w, (net.potential(x) - root.energy) * v - lap / 2, atol=2e-7
         )
+
+
+@pytest.mark.parametrize("odd", [False, True])
+def test_frozen_symmetries_commute_with_the_physical_action(odd: bool) -> None:
+    rng = np.random.default_rng(731)
+    center = np.array([0.25, -0.5, 1.0])
+    system = MoleculeConfig(atoms=[AtomConfig(symbol="He", coords=center.tolist())])
+    with jax.enable_x64():
+        net = NESNetwork(
+            NESConfig(
+                system=system,
+                states=2,
+                layers=1,
+                width=3,
+                projection="singlet_odd" if odd else "singlet",
+            )
+        )
+        p = net.initialize(rng)
+        x = jnp.asarray(rng.normal(size=(2, 3))) + center
+        root = GroundRoot(
+            -2.9, np.array([0.3, 0.7]), 2 * center, np.zeros(2), np.zeros(2), 1.0
+        )
+        indices = net.second_indices()
+        fields = NESFields(net, p, root, (0, 2), indices)
+
+        def raw(y: jax.Array) -> jax.Array:
+            states, derivatives = net.amplitudes(p, y, jnp.asarray(indices))
+            return fields.with_sources(states, y, derivatives)
+
+        # Apply H before symmetrizing to check the projected Laplacian independently.
+        reflected = 2 * net.atoms[0] - x
+        points = jnp.stack((x, x[::-1], reflected, reflected[::-1]))
+        values, hv = jax.vmap(lambda y: net.action(raw, y))(points)
+        v, w, spin = jax.jit(fields.fields)(x)
+        np.testing.assert_allclose(spin, 0, atol=1e-13)
+        for actual, raw_field in ((v, values), (w, hv - root.energy * values)):
+            expected = raw_field[:2].mean(0)
+            if odd:
+                signs = jnp.ones_like(v).at[1:].set(-1)
+                expected = (expected + signs * raw_field[2:].mean(0)) / 2
+            np.testing.assert_allclose(actual, expected, atol=2e-12)
+        np.testing.assert_allclose(v[:3], fields.pilot_values(x)[:3], atol=1e-13)
+        first = v[3 : 3 + p["weight"].size].reshape(p["weight"].shape)
+        recovered = (first * p["weight"]).sum(axis=(1, 2, 3)) / 2
+        np.testing.assert_allclose(recovered, fields.pilot_values(x)[3:], atol=1e-13)
+        assert np.linalg.norm(recovered) > 1e-8
+        if odd:
+            np.testing.assert_allclose(fields.values(reflected), signs * v, atol=1e-13)
+
+
+def test_unsupported_frozen_projections() -> None:
+    with pytest.raises(ValueError, match="one electron of each spin"):
+        NESConfig(system=AtomBuilder(symbol="Be")(), projection="singlet")
+    molecule = MoleculeConfig(
+        atoms=[AtomConfig(symbol="H", coords=[0, 0, z]) for z in (-0.7, 0.7)]
+    )
+    with pytest.raises(ValueError, match="single nucleus"):
+        NESConfig(system=molecule, projection="singlet_odd")
+
+
+def test_projected_ground_removes_null_states_and_centers_at_nucleus() -> None:
+    rng = np.random.default_rng(401)
+    center = [0.5, 0.25, -0.75]
+    system = MoleculeConfig(atoms=[AtomConfig(symbol="He", coords=center)])
+    with jax.enable_x64():
+        net = NESNetwork(
+            NESConfig(
+                system=system, states=2, layers=1, width=1, projection="singlet_odd"
+            )
+        )
+        p = net.initialize(rng)
+        # An s-like product and an odd p-like promotion have only one even root.
+        kernel, bias = p["single"][0]
+        p["single"] = ((jnp.zeros_like(kernel).at[1, 0].set(1.0), bias),)
+        p["weight"] = jnp.array(
+            [[[[0.0, 1.0], [0.0, 1.0]]], [[[1.0, 0.0], [0.0, 1.0]]]]
+        )
+        opt = ResponseConfig(
+            fit_samples=32, batch_size=16, chains=8, warmup_sweeps=4, between_sweeps=2
+        )
+        guide = Guide(net.atoms, net.charges, net.ne, np.array([1.0, 4.0]))
+        root = infer_ground(net, p, opt, guide, rng)
+        np.testing.assert_allclose(root.center, 2 * np.asarray(center), atol=1e-14)
+        assert root.energies.shape == (1,)
+        assert abs(root.coefficients[1]) < 1e-12
+        np.testing.assert_allclose(root.spins, 0, atol=1e-12)
 
 
 def test_joint_source_projection_and_independent_residual() -> None:

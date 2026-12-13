@@ -166,6 +166,9 @@ class NESConfig:
         moves: Metropolis proposals per joint walker per update.
         learning_rate: Initial Adam rate for the energy trace.
         spin_penalty: Coefficient of total spin squared during training in Ha.
+        projection: Symmetry of the frozen response. Two opposite-spin electrons
+            support ``singlet``. For atoms, ``singlet_odd`` also selects an even
+            ground state and odd dipole response about the nucleus.
         tail_weight: Weight of the normalized diffuse proposal in the matrix density.
         rank_tolerance: Relative cutoff on the source-orthogonal correlation matrix.
         checkpoint: Frozen NES parameters for repeating the matrix integration.
@@ -191,6 +194,7 @@ class NESConfig:
     moves: int = Field(default=30, ge=1)
     learning_rate: float = Field(default=0.0003, gt=0)
     spin_penalty: float = Field(default=0.0, ge=0)
+    projection: Literal["none", "singlet", "singlet_odd"] = "none"
     tail_weight: float = Field(default=0.05, ge=0)
     rank_tolerance: float = Field(default=1e-6, gt=0, lt=1)
     checkpoint: str = ""
@@ -200,6 +204,12 @@ class NESConfig:
     screen_tolerance: float = Field(default=1e-7, gt=0, lt=1)
     diagnostic_omega: tuple[float, ...] = ()
     diagnostic_samples: int = Field(default=8192, ge=2)
+
+    def __post_init__(self) -> None:
+        if self.projection != "none" and self.system.electron_spins != (1, 1):
+            raise ValueError("Singlet projection requires one electron of each spin")
+        if self.projection == "singlet_odd" and len(self.system.atoms) != 1:
+            raise ValueError("Odd dipole projection requires a single nucleus")
 
 
 @configurable_dataclass

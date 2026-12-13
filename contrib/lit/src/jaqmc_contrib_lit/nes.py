@@ -167,6 +167,42 @@ class NESNetwork(CoulombHamiltonian):
         extra = self.double_replacements(p["weight"], h, envelopes, second)
         return psi, jnp.concatenate((first, extra))
 
+    def frozen_amplitudes(
+        self,
+        p: dict,
+        x: jax.Array,
+        second: jax.Array | None = None,
+        *,
+        derivatives: bool = True,
+    ) -> tuple[jax.Array, jax.Array]:
+        """Return ground-sector states and response-sector columns.
+
+        The pilot uses the original states in the response sector in place
+        of derivatives. Training always uses the unprojected ensemble.
+        """
+
+        def evaluate(y: jax.Array) -> tuple[jax.Array, jax.Array]:
+            if derivatives:
+                return self.amplitudes(p, y, second)
+            states = self.states(p, y)
+            return states, states
+
+        if self.opt.projection == "none":
+            return evaluate(x)
+        # In the (up, down) coordinate representation the singlet spatial
+        # amplitude is symmetric under exchange of the two electron positions.
+        pair = jnp.stack((x, x[::-1]))
+        odd = self.opt.projection == "singlet_odd"
+        if odd:
+            pair = jnp.concatenate((pair, 2 * self.atoms[0] - pair))
+        psi, columns = jax.vmap(evaluate)(pair)
+        ground = (psi[0] + psi[1]) / 2
+        response = (columns[0] + columns[1]) / 2
+        if odd:
+            ground = (ground + (psi[2] + psi[3]) / 2) / 2
+            response = (response - (columns[2] + columns[3]) / 2) / 2
+        return ground, response
+
     def spin_squared(
         self, fun: Callable[[jax.Array], jax.Array], x: jax.Array, value: jax.Array
     ) -> jax.Array:
