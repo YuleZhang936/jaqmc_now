@@ -70,6 +70,14 @@ class LITWorkflow(Workflow):
             cfg.packet.ion_checkpoint or cfg.packet.ion_width
         ) and not cfg.packet.ion_modes:
             raise ValueError("Set ion_modes to enable the ionic channel")
+        if (
+            cfg.packet.condition_pair or cfg.packet.contact_radius
+        ) and not cfg.packet.pair_checkpoint:
+            raise ValueError("A conditioned pair requires a dication checkpoint")
+        if (
+            cfg.packet.condition_ion or cfg.packet.polarize_ion
+        ) and not cfg.packet.ion_width:
+            raise ValueError("Conditioning the cation requires ion_width")
         if cfg.packet.pair_checkpoint and cfg.method != "ferminet_packets":
             raise ValueError("A dication requires a neutral FermiNet")
         if (
@@ -79,7 +87,7 @@ class LITWorkflow(Workflow):
         ):
             raise ValueError("Cusp constraints require an active pair")
         if cfg.response.fit_samples < len(self.axes) * (
-            1 + cfg.packet.packet_width + cfg.packet.ion_modes + cfg.packet.ion_width
+            1 + cfg.packet.packet_width + cfg.packet.ion_modes + cfg.packet.local_width
         ):
             raise ValueError("Too few fit samples for the dipole features")
 

@@ -7,6 +7,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from jaqmc_contrib_lit.contact import displacement, spectator_values
 from jaqmc_contrib_lit.fermi_packets import FermiPacketFields, FermiPackets
 from jaqmc_contrib_lit.ground import Ground
 from jaqmc_contrib_lit.sampling import batched
@@ -45,10 +46,35 @@ class PairFields(FermiPacketFields):
         if not net.radial.paired:
             raise ValueError("A dication requires a paired coordinate layer")
         self.pair = net.radial
+        self.cutoff = net.opt.contact_radius
+
+        self.active = jnp.asarray([(i, j + up) for i in range(up) for j in range(down)])
+        self.rates = (
+            jnp.asarray([1.0, 2.0, 4.0]) if net.opt.condition_pair else jnp.empty(0)
+        )
+        if self.rates.size:
+            net.params = jnp.pad(net.params, ((0, 0), (0, len(self.rates))))
 
     def minors(self, x: jax.Array) -> jax.Array:
-        """Return signed amplitudes in the same pair order as the coordinate layer."""
-        return self.signs * jax.vmap(self.spectator.amplitude)(x[self.rows])
+        """Return signed ion amplitudes and optional active-electron correlations."""
+        core = self.signs * spectator_values(
+            self.spectator, x, self.rows, self.net.spins[0], self.cutoff
+        )
+        if not self.rates.size:
+            return core
+        d = jnp.linalg.norm(x[self.active][:, :, None] - x[self.rows][:, None], axis=-1)
+        if self.cutoff:
+            d += displacement(d, self.cutoff)
+        log_j = -0.5 * jnp.exp(-d[..., None] * self.rates).sum((1, 2)) / self.rates
+        return jnp.column_stack((core, core[:, None] * jnp.expm1(log_j))).ravel()
+
+    def features(self, x: jax.Array, minors: jax.Array, params: jax.Array) -> jax.Array:
+        """Return the contracted pair channels for each polarization."""
+        if self.rates.size:
+            params, mix = jnp.split(params, [self.pair.odd.shape[1]], axis=1)
+            channels = minors.reshape(len(self.rows), -1)
+            minors = channels[:, :1] + channels[:, 1:] @ mix.T
+        return self.pair.evaluate(x, minors, self.axes, params=params)
 
     def source(self, x: jax.Array) -> jax.Array:
         """Return the centered source with the neutral amplitude."""
@@ -56,17 +82,20 @@ class PairFields(FermiPacketFields):
         return jnp.concatenate((g[None], (self.center - x.sum(0))[self.axes] * g))
 
     def values(self, x: jax.Array) -> jax.Array:
-        f = self.pair.evaluate(x, self.minors(x), self.axes, params=self.net.params)
+        f = self.features(x, self.minors(x), self.net.params)
         return jnp.concatenate((self.source(x), f))
 
     def product_fields(
         self, params: jax.Array, sample: tuple
     ) -> tuple[jax.Array, jax.Array]:
-        """Return pair fields using disjoint active and spectator coordinates."""
-        x, v, w = sample
+        """Return pair actions including the gradient of the conditioned ion."""
+        x, v, w, *jac = sample
 
         def values(y: jax.Array) -> jax.Array:
-            return self.pair.evaluate(y, v, self.axes, params=params)
+            # Only the first derivative of the ion enters the cross term.
+            # Its Laplacian and the full potential are already present in w.
+            g = v + jnp.einsum("pij,ij->p", jac[0], y - x) if jac else v
+            return self.features(y, g, params)
 
         f = values(x)
 
@@ -74,7 +103,7 @@ class PairFields(FermiPacketFields):
             return jax.jvp(lambda y: jax.jvp(values, (y,), (d,))[1], (x,), (d,))[1]
 
         lap = jax.vmap(second)(jnp.eye(x.size).reshape(x.size, *x.shape)).sum(0)
-        return f, self.pair.evaluate(x, w, self.axes, params=params) - lap / 2
+        return f, self.features(x, w, params) - lap / 2
 
     def pilot(
         self, x: np.ndarray, logq: np.ndarray, batch_size: int
@@ -82,11 +111,15 @@ class PairFields(FermiPacketFields):
         """Return source and spectator fields, including the full potential."""
 
         def fixed(y: jax.Array) -> tuple:
-            return self.net.action(
+            v, w = self.net.action(
                 lambda r: jnp.concatenate((self.source(r), self.minors(r))), y
             )
 
-        v, w = batched(jax.jit(jax.vmap(fixed)), x, batch_size)
+            if self.rates.size or self.cutoff:
+                return v, w, jax.jacfwd(self.minors)(y)
+            return v, w
+
+        v, w, *jac = batched(jax.jit(jax.vmap(fixed)), x, batch_size)
         weight = np.exp(-0.5 * logq)
         weight /= np.linalg.norm(v[:, 0] * weight)
         v *= weight[:, None]
@@ -95,4 +128,6 @@ class PairFields(FermiPacketFields):
         source = jnp.asarray(v[:, 1:ns])
         action = jnp.asarray(w[:, 1:ns])
 
-        return source, action, tuple(map(jnp.asarray, (x, v[:, ns:], w[:, ns:])))
+        if jac:
+            jac[0] *= weight[:, None, None, None]
+        return source, action, tuple(map(jnp.asarray, (x, v[:, ns:], w[:, ns:], *jac)))

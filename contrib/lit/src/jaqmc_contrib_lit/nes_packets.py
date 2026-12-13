@@ -12,6 +12,7 @@ import numpy as np
 import optax
 
 from jaqmc_contrib_lit.config import NESConfig, PacketConfig
+from jaqmc_contrib_lit.contact import displacement
 
 logger = logging.getLogger(__name__)
 
@@ -29,10 +30,12 @@ class PacketNetwork:
         *,
         environment: bool = False,
         cusp: bool = False,
+        contact_radius: float = 0.0,
     ) -> None:
         self.atoms = atoms
         self.charges = charges
         self.cusp = cusp
+        self.contact_radius = contact_radius
         self.weights = charges / charges.sum()
         self.center = self.weights @ atoms
         self.scale = self.weights @ charges
@@ -96,14 +99,17 @@ class PacketNetwork:
         if self.paired:
             inner = radius[self.j]
             pair = jnp.linalg.norm(x[self.i] - x[self.j], axis=1)
-            if self.cusp:
+            if self.contact_radius:
+                pair += displacement(pair, self.contact_radius)
+                decay -= log_cusp[self.j, None]
+            elif self.cusp:
                 short_pair = pair / (1 + pair)
                 pair = pair - short_pair
                 decay -= log_cusp[self.j, None] + 0.5 * short_pair[:, None]
             pair *= self.scale
             phase += inner * p[:, 2] + pair[:, None] * p[:, 3]
             decay += inner * jnp.exp(p[:, 5])
-            minors = jnp.tile(minors, 2)
+            minors = jnp.concatenate((minors, minors), axis=0)
         if len(self.atoms) > 1:
             spread = ((distance - mean[:, None]) ** 2 @ self.weights)[:, None]
             phase += spread[self.i] * p[:, 6] + spread[self.j] * p[:, 7]
@@ -113,7 +119,7 @@ class PacketNetwork:
             covariance = (delta[self.i] * delta[self.j]) @ self.weights
             phase += polar[self.i] * p[:, 8] + polar[self.j] * p[:, 9]
             phase += covariance[:, None] * p[:, 10]
-        features = jnp.sin(phase) * jnp.exp(-decay) * minors[:, None]
+        features = jnp.sin(phase) * jnp.exp(-decay) * minors.reshape(len(minors), -1)
         if axes is None:
             return features.sum(0)
         vector = (x - self.center)[self.i][:, axes].T @ features

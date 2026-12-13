@@ -8,6 +8,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from jaqmc_contrib_lit.config import GroundStateConfig, PacketConfig, ResponseConfig
+from jaqmc_contrib_lit.contact import displacement, spectator_values
 from jaqmc_contrib_lit.ground import Ground, load_ground
 from jaqmc_contrib_lit.nes_packets import PacketNetwork
 from jaqmc_contrib_lit.nes_projection import action_ordered_projection, nes_projection
@@ -24,7 +25,12 @@ class IonicChannels:
         if up != down and parent.ne != 1:
             raise ValueError("Ion channels require one electron or a closed shell")
         self.count = opt.ion_modes
+        self.cutoff = opt.contact_radius
         self.width = opt.ion_width
+        self.conditioned = opt.condition_ion
+        self.polarized = opt.polarize_ion
+        if (self.conditioned or self.polarized) and (parent.ne < 2 or not self.width):
+            raise ValueError("A conditioned ion needs a spectator and local features")
         self.center = jnp.average(parent.atoms, weights=parent.charges, axis=0)
         self.polar = parent.atoms.mean(0) - self.center
         self.heterogeneous = bool(jnp.linalg.norm(self.polar) > 1e-10)
@@ -131,7 +137,9 @@ class IonicChannels:
         if self.parent.ne == 1:
             return jnp.ones(1)
         if self.ion is not None:
-            return self.signs * jax.vmap(self.ion.amplitude)(x[self.rows])
+            return self.signs * spectator_values(
+                self.ion, x, self.rows, self.parent.spins[0], self.cutoff
+            )
         return self.signs * jax.vmap(
             lambda y: self.scalar.evaluate(y, jnp.ones(1)) @ self.coeff
         )(x[self.rows])
@@ -153,4 +161,14 @@ class IonicChannels:
             compact = self.compact
             local = jax.vmap(lambda y: compact.evaluate(y[None], jnp.ones(1), axes))(x)
             columns.append(spectator @ local)
+            if self.polarized:
+                field = r / d[:, None] ** 3
+                alignment = (field * r[self.rows].sum(axis=1)).sum(axis=-1)
+                columns.append((spectator * alignment) @ local)
+            if self.conditioned:
+                d = jnp.linalg.norm(x[:, None] - x[self.rows], axis=-1)
+                if self.cutoff:
+                    d += displacement(d, self.cutoff)
+                correction = jnp.expm1(-0.5 * jnp.exp(-d).sum(axis=1))
+                columns.append((spectator * correction) @ local)
         return jnp.concatenate(columns)

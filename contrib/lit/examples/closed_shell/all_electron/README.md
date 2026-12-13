@@ -1,5 +1,9 @@
 # Dipole spectra with a residual ion
 
+The [conditioned ion study](conditioned.md) measures how electron correlations
+and polarization change both LiH peaks. A separate validation samples
+electron contacts and near-nuclear configurations more frequently.
+
 The [active-pair study](pairs.md) extends the LiH calculation with a
 correlated dication, compares sampling strategies and measures the minimum
 residual compatible with a prescribed spectral intensity.

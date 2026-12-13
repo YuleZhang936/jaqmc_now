@@ -46,7 +46,7 @@ def run_packets(
     ion = IonicChannels(parent, cfg.packet) if cfg.packet.ion_modes else None
     width = 1 + cfg.packet.packet_width
     if ion:
-        width += ion.count * (1 + int(ion.heterogeneous)) + ion.width
+        width += ion.count * (1 + int(ion.heterogeneous)) + cfg.packet.local_width
     if cfg.response.fit_samples < width * len(axes):
         raise ValueError("Too few fit samples for the response and ion channels")
     if isinstance(parent, FermiPackets):
@@ -101,6 +101,10 @@ def run_packets(
         method=cfg.method,
         packet_objective=cfg.packet.objective,
         pair_sampling=cfg.packet.pair_sampling,
+        condition_ion=cfg.packet.condition_ion,
+        polarize_ion=cfg.packet.polarize_ion,
+        condition_pair=cfg.packet.condition_pair,
+        contact_radius=cfg.packet.contact_radius,
         cusp=cfg.packet.cusp,
         electrons=pool.fields.net.spins,
         integration="molecular_sobol",

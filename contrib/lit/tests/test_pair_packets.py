@@ -22,7 +22,12 @@ from jaqmc.app.molecule.wavefunction.ferminet import FermiNetWavefunction
 from jaqmc.utils.atomic import AtomInitialization
 
 
-def test_correlated_pair_action_and_fermion_exchange() -> None:
+@pytest.mark.parametrize(
+    ("conditioned", "cutoff"), [(False, 0.0), (True, 0.0), (True, 0.5)]
+)
+def test_correlated_pair_action_and_fermion_exchange(
+    conditioned: bool, cutoff: float
+) -> None:
     def state(charge: int) -> Ground:
         system = MoleculeConfig(
             atoms=[
@@ -51,19 +56,53 @@ def test_correlated_pair_action_and_fermion_exchange() -> None:
 
     with jax.enable_x64():
         x = jnp.asarray(np.random.default_rng(42).normal(size=(4, 3)))
+        if cutoff:
+            x = x.at[2].set(x[0] + jnp.array([0.04, -0.08, 0.05]))
         neutral = state(0)
         net = FermiPackets(
-            neutral, PacketConfig(packet_width=8, cusp=True, pair_checkpoint="test"), 41
+            neutral,
+            PacketConfig(
+                packet_width=8,
+                cusp=True,
+                pair_checkpoint="test",
+                condition_pair=conditioned,
+                contact_radius=cutoff,
+            ),
+            41,
         )
         with pytest.raises(ValueError, match="Dication"):
             PairFields(net, np.zeros(3), (0, 2), neutral)
         fields = PairFields(net, np.zeros(3), (0, 2), state(2))
+        if conditioned:
+            frozen = fields.values(x)
+            net.params = net.params.at[:, -3:].set(
+                jax.random.normal(jax.random.key(18), (8, 3))
+            )
+            assert np.linalg.norm(fields.values(x) - frozen) > 1e-9
         v, w = jax.jit(lambda y: net.action(fields.values, y))(x)
         cache = jax.jit(lambda y: net.action(fields.minors, y))(x)
+        if conditioned:
+            cache = (*cache, jax.jacfwd(fields.minors)(x))
         f, h = jax.jit(fields.product_fields)(net.params, (x, *cache))
         assert np.linalg.norm(f) > 1e-8
         np.testing.assert_allclose(f, v[3:], atol=1e-12)
         np.testing.assert_allclose(h, w[3:], atol=1e-10)
+        if cutoff:
+            # Approach an up/down contact from opposite sides to remove
+            # direction-dependent smooth terms of the ion and the pair.
+            def average(r: float) -> jax.Array:
+                shift = jnp.array([r, 0.0, 0.0])
+                return (
+                    fields.values(x.at[2].set(x[0] + shift))[3:]
+                    + fields.values(x.at[2].set(x[0] - shift))[3:]
+                ) / 2
+
+            eps = 1e-5
+            z1, z2, z3 = average(eps), average(2 * eps), average(3 * eps)
+            slope = (-5 * z1 + 8 * z2 - 3 * z3) / (2 * eps)
+            np.testing.assert_allclose(
+                slope, 0.5 * (3 * z1 - 3 * z2 + z3), rtol=2e-5, atol=1e-10
+            )
         for indices in ([1, 0, 2, 3], [0, 1, 3, 2]):
             np.testing.assert_allclose(
                 fields.values(x[jnp.array(indices)]), -v, atol=1e-12
@@ -102,12 +141,13 @@ def test_contact_slopes_of_the_pair_layer(pair: bool) -> None:
         np.testing.assert_allclose(slope, (0.5 if pair else -2.0) * value, atol=1e-8)
 
 
-def test_marginal_density_of_pair_sampling() -> None:
+@pytest.mark.parametrize("contacts", [False, True])
+def test_marginal_density_of_pair_sampling(contacts: bool) -> None:
     atoms = np.array([[0.0, 0.0, -1.5], [0.0, 0.0, 1.5]])
     charges = np.array([3.0, 1.0])
     net = CoulombHamiltonian((2, 2), jnp.asarray(atoms), jnp.asarray(charges))
     points, logq = molecular_sobol(
-        net, np.random.default_rng(4), 8192, branches=3, paired=True
+        net, np.random.default_rng(4), 8192, branches=3, paired=True, contacts=contacts
     )
     d = np.linalg.norm(points[:, :, None] - atoms, axis=-1)
 
@@ -117,17 +157,36 @@ def test_marginal_density_of_pair_sampling() -> None:
     core = density(2 * charges) @ (charges**2 / (charges @ charges))
     partner = density(1.5).mean(-1)
     expected = np.zeros(len(d))
+    marginal = np.zeros_like(core)
     for i in range(4):
         for j in range(4):
             if i // 2 == j // 2:
                 continue
-            spectators = core[:, [k for k in range(4) if k not in (i, j)]].prod(axis=-1)
+            factors = core.copy()
+            factors[:, j] = partner[:, j]
             for rate in (2.0, 1.0, 0.5):
-                expected += (
-                    density(rate)[:, i].mean(axis=-1) * partner[:, j] * spectators / 24
-                )
-    np.testing.assert_allclose(logq, np.log(expected), atol=1e-11)
+                factors[:, i] = density(rate)[:, i].mean(axis=-1)
+                expected += factors.prod(axis=1) / 24
+                if contacts:
+                    for k in range(4):
+                        marginal[:, k] += (
+                            np.delete(factors, k, axis=1).prod(axis=1) / 24
+                        )
+    proposal = expected
+    if contacts:
+        distances = np.linalg.norm(points[:, :, None] - points[:, None], axis=-1)
+        distances[:, np.arange(4), np.arange(4)] = np.inf
+        assert np.mean(distances.min(axis=(1, 2)) < 0.05) > 0.035
+
+        def radial(r: np.ndarray) -> np.ndarray:
+            return 8 * np.exp(-8 * r) / (4 * np.pi * r**2)
+
+        kernels = radial(d).mean(-1) + radial(distances).sum(-1) / 3
+        proposal = 0.75 * expected + (marginal * kernels).sum(axis=1) / 32
+    np.testing.assert_allclose(logq, np.log(proposal), atol=1e-11)
     # The analytic second moment of a 3D exponential is 12/rate**2.
     core_r2 = (charges**2) @ (12 / (2 * charges) ** 2 + 2.25) / (charges @ charges)
     total = 2 * core_r2 + (12 / 1.5**2 + 2.25) + (12 * np.mean([0.25, 1.0, 4.0]) + 2.25)
-    np.testing.assert_allclose((points**2).sum((1, 2)).mean(), total, rtol=0.03)
+    np.testing.assert_allclose(
+        ((points**2).sum((1, 2)) * expected / proposal).mean(), total, rtol=0.03
+    )

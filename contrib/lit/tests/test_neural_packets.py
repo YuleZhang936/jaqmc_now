@@ -45,6 +45,21 @@ def test_one_electron_ground_and_axial_spectrum() -> None:
     )
     assert not np.array_equal(result["radial_odd"], result["packet_initial"])
     assert not result["protocol_passed"]
+    index = result["region_peak_index"][0]
+    totals = result["region_sums_by_group"][:, 0].sum(axis=2)
+    for region in totals.transpose(1, 0, 2):
+        np.testing.assert_allclose(
+            region[:, 0], result["stage_norm_by_group"][:, -1, index, 0]
+        )
+        np.testing.assert_allclose(
+            region[:, 3], result["source_strength_by_group"][:, 0]
+        )
+        np.testing.assert_allclose(
+            np.sqrt(region[:, 1] / region[:, 3]),
+            result["stage_residual_by_group"][:, -1, index, 0],
+            rtol=1e-6,
+        )
+        np.testing.assert_allclose(region[:, 2], result["ground_validation"][:, 1])
 
 
 def test_core_minors_antisymmetrize_each_spin_block() -> None:

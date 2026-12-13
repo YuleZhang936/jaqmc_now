@@ -28,6 +28,7 @@ from jaqmc_contrib_lit.nes_screening import screen_derivatives
 from jaqmc_contrib_lit.nes_training import frozen_parameters
 from jaqmc_contrib_lit.orbital import Ritz
 from jaqmc_contrib_lit.packet_ground import PacketPool
+from jaqmc_contrib_lit.packet_regions import EDGES, residual_regions
 from jaqmc_contrib_lit.sampling import Guide
 
 logger = logging.getLogger(__name__)
@@ -188,10 +189,29 @@ def validate(
         dz = np.asarray(pool.fields.net.opt.diagnostic_omega) + 1j * z[0].imag
         diagnostic = diagnostic_fit(pool, models, dz, result)
     diagnostic_values = []
+    if isinstance(pool, PacketPool):
+        indices = np.argmax(result["pooled_projected_lit"], axis=1)
+        c = coefficients["pooled"][indices, :, np.arange(ns)].T
+        result.update(
+            region_peak_index=indices,
+            region_sums_by_group=np.empty((opt.blind_groups, ns, 3, len(EDGES) - 1, 4)),
+            region_distance_edges=EDGES,
+            region_distances=["nearest_nucleus", "nearest_electron", "outermost"],
+            region_observables=[
+                "response",
+                "residual_squared",
+                "ground_defect_squared",
+                "source",
+            ],
+        )
     digest = hashlib.sha256()
     for group in range(opt.blind_groups):
         v, w, spin, x = pool.draw(opt.blind_samples)
         digest.update(x.tobytes())
+        if isinstance(pool, PacketPool):
+            result["region_sums_by_group"][group] = residual_regions(
+                x, np.asarray(pool.fields.net.atoms), v, w, c, z[indices]
+            )
         g = v[:, 0]
         ground_stats.append(
             np.r_[g @ w[:, 0], w[:, 0] @ w[:, 0], g @ spin[:, 0], g @ v[:, 1 : ns + 1]]

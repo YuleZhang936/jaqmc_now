@@ -69,6 +69,67 @@ def atomic_sobol(
     return x, logq
 
 
+def _draw_contacts(x: np.ndarray, atoms: np.ndarray, extra: np.ndarray) -> None:
+    """Redraw one uniformly chosen electron near a nucleus or another electron."""
+    n = x.shape[1]
+    idx = np.flatnonzero(extra[:, 0] < 0.25)
+    role = extra[idx, 0] * 4 * n
+    j = role.astype(int)
+    nucleus = role - j < 0.5
+    other = (extra[idx, 1] * (n - 1)).astype(int)
+    other += other >= j
+    centers = atoms[(extra[idx, 1] * len(atoms)).astype(int)]
+    origin = np.where(nucleus[:, None], centers, x[idx, other])
+    r = -np.log1p(-np.maximum(extra[idx, 2], np.finfo(float).eps)) / 8
+    cos = 2 * extra[idx, 3] - 1
+    sin = np.sqrt(1 - cos**2)
+    phi = 2 * np.pi * extra[idx, 4]
+    unit = np.stack((sin * np.cos(phi), sin * np.sin(phi), cos), axis=-1)
+    x[idx, j] = origin + r[:, None] * unit
+
+
+def _paired_log_density(
+    core: np.ndarray, val: np.ndarray, tail: np.ndarray
+) -> np.ndarray:
+    """Return the spin-marginalized pair density in log space."""
+    up = core.shape[1] // 2
+    broad = logsumexp((tail - core).reshape(-1, 2, up), axis=-1)
+    compact = logsumexp((val - core).reshape(-1, 2, up), axis=-1)
+    return core.sum(1) + logsumexp(broad + compact[:, ::-1], axis=1) - np.log(2 * up**2)
+
+
+def _contact_log_density(
+    x: np.ndarray,
+    distances: np.ndarray,
+    core: np.ndarray,
+    val: np.ndarray,
+    tail: np.ndarray,
+) -> np.ndarray:
+    """Return the full log proposal after mixing in short-range draws."""
+    n = x.shape[1]
+    base = _paired_log_density(core, val, tail)
+
+    def kernel(r: np.ndarray) -> np.ndarray:
+        return np.log(8 / (4 * np.pi)) - 8 * r - 2 * np.log(r)
+
+    pairs = np.linalg.norm(x[:, :, None] - x[:, None], axis=-1)
+    pairs[:, np.arange(n), np.arange(n)] = np.inf
+    nuclei = logsumexp(kernel(distances), axis=-1) - np.log(distances.shape[-1])
+    electrons = logsumexp(kernel(pairs), axis=-1) - np.log(n - 1)
+    partial = []
+    for j in range(n):
+        # Integrating out row j replaces each normalized one-body density
+        # by one before the sum over the two valence assignments.
+        mask = np.arange(n) == j
+        partial.append(
+            _paired_log_density(*(np.where(mask, 0.0, q) for q in (core, val, tail)))
+        )
+    contact = logsumexp(
+        np.stack(partial, axis=1) + np.logaddexp(nuclei, electrons), axis=1
+    )
+    return np.logaddexp(base + np.log(0.75), contact - np.log(8 * n))
+
+
 def molecular_sobol(
     net: CoulombHamiltonian,
     rng: np.random.Generator,
@@ -76,28 +137,35 @@ def molecular_sobol(
     *,
     branches: int = 8,
     paired: bool = False,
+    contacts: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Sample one diffuse electron and compact electrons around random nuclei.
 
     Returns:
         Positions and the log density marginalized over all nuclei, radial
         rates and assignments of the diffuse electron. Paired sampling also
-        marginalizes an opposite-spin valence partner.
+        marginalizes an opposite-spin valence partner. With contacts, one
+        quarter of draws redraw one electron with an exponential radius about
+        a nucleus or another electron. Each draw uses the full mixture.
 
     Raises:
         ValueError: Paired sampling requires a nonempty closed shell.
     """
     n = net.ne
     up, down = net.spins
+    if contacts and not paired:
+        raise ValueError("Contact sampling requires paired sampling")
     if paired and (up != down or up == 0):
         raise ValueError("Pair sampling requires a nonempty closed shell")
     seed = int(rng.integers(2**32))
-    u = qmc.Sobol(4 * n + 1, scramble=True, seed=seed).random_base2(
+    u = qmc.Sobol(4 * n + 1 + 5 * int(contacts), scramble=True, seed=seed).random_base2(
         (count - 1).bit_length()
     )[:count]
     atoms = np.asarray(net.atoms)
+    extra = u[:, 1 + 4 * n :]
+    u = u[:, : 1 + 4 * n]
     centers = (len(atoms) * u[:, 1 + 3 * n :]).astype(int)
-    charges = np.asarray(net.charges)
+    charges = np.asarray(net.charges, dtype=np.float64)
     rates = 2 * charges[:, None] / 2.0 ** np.arange(branches)
     # The branch index samples all role assignments and radial scales.
     branch = (branches * n * (up if paired else 1) * u[:, 0]).astype(int)
@@ -123,6 +191,8 @@ def molecular_sobol(
     sine = np.sqrt(1 - cosine**2)
     unit = np.stack((sine * np.cos(phi), sine * np.sin(phi), cosine), axis=-1)
     x = radius[:, :, None] * unit + atoms[centers]
+    if contacts:
+        _draw_contacts(x, atoms, extra)
     # Marginalize in blocks to bound memory on long quadrature runs.
     logq = np.empty(count)
     for start in range(0, count, 8192):
@@ -141,12 +211,10 @@ def molecular_sobol(
             tail = logsumexp(
                 3 * np.log(tail_rate) - d[..., None] * tail_rate, axis=(-2, -1)
             ) - np.log(8 * np.pi * len(atoms) * branches)
-            broad = logsumexp((tail - core).reshape(-1, 2, up), axis=-1)
-            compact = logsumexp((val - core).reshape(-1, 2, up), axis=-1)
             logq[sl] = (
-                core.sum(1)
-                + logsumexp(broad + compact[:, ::-1], axis=1)
-                - np.log(2 * up**2)
+                _contact_log_density(x[sl], d, core, val, tail)
+                if contacts
+                else _paired_log_density(core, val, tail)
             )
             continue
         logp = 3 * np.log(rates) - d[..., None] * rates - np.log(8 * np.pi)

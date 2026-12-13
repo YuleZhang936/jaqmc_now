@@ -114,7 +114,9 @@ def test_cached_ferminet_action_and_spin_antisymmetry() -> None:
 def test_residual_ion_and_charge_consistency() -> None:
     with jax.enable_x64():
         h = CoulombHamiltonian((1, 1), jnp.zeros((1, 3)), jnp.array([2.0]))
-        opt = PacketConfig(ion_modes=12, ion_width=8)
+        opt = PacketConfig(
+            ion_modes=12, ion_width=8, condition_ion=True, polarize_ion=True
+        )
         ion = IonicChannels(h, opt)
         result = ion.fit(
             ResponseConfig(fit_samples=8192),
@@ -128,7 +130,7 @@ def test_residual_ion_and_charge_consistency() -> None:
         axes = jnp.array([2])
         np.testing.assert_allclose(ion.evaluate(x, axes), ion.evaluate(x[::-1], axes))
         far = x.at[:, 2].set(2 * ion.radius)
-        assert ion.evaluate(x, axes).shape == (20,)
+        assert ion.evaluate(x, axes).shape == (36,)
         assert np.linalg.norm(ion.evaluate(x, axes)[12:]) > 0
         np.testing.assert_allclose(ion.evaluate(far, axes)[:12], 0)
         with pytest.raises(ValueError, match="ion_checkpoint"):

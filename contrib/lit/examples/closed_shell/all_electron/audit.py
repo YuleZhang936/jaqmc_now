@@ -28,6 +28,16 @@ TAGS = [
     "lih_ratio",
     "lih_ext",
 ]
+CONDITIONED = [
+    "lih_cond",
+    "lih_local",
+    "lih_cross",
+    "lih_repeat",
+    "lih_polar",
+    "lih_polar_repeat",
+    "lih_contact",
+    "lih_contact_repeat",
+]
 PAIRS = [
     "he_cusp",
     "h2_cusp",
@@ -75,7 +85,17 @@ def collect(root: Path, tag: str) -> None:
         out["packet_objective"] = np.asarray(
             cfg["lit"]["packet"].get("objective", "lower")
         )
-        for option in ("pair_sampling", "cusp", "ion_width", "packet_width"):
+        out.update({k: d[k] for k in d if k.startswith("region_")})
+        for option in (
+            "pair_sampling",
+            "cusp",
+            "ion_width",
+            "packet_width",
+            "condition_pair",
+            "condition_ion",
+            "polarize_ion",
+            "contact_radius",
+        ):
             out[option] = np.asarray(cfg["lit"]["packet"].get(option, 0))
         if "variational_by_group" in d:
             out.update({k: d[k] for k in d if k.startswith("variational_")})
@@ -114,6 +134,29 @@ def collect(root: Path, tag: str) -> None:
     np.savez_compressed(DATA / f"{tag}.npz", **out)
 
 
+def dominant_modes(d: np.lib.npyio.NpzFile, peaks: np.ndarray) -> None:
+    """Report the held-out energy mean and spread of each leading fitted mode."""
+    s, t, k = (d[f"blind_mean_{key}"] for key in ("overlap", "action", "squared"))
+    for index in peaks[:2]:
+        z = d["omega"][index] + 1j * d["eta"]
+        weights = abs(d["pooled_dipoles"][:, 0] / (d["pooled_energies"] - z)) ** 2
+        j = int(weights.argmax())
+        mode = d["pooled_vectors"][:, j]
+        norm = mode @ s @ mode
+        mean = mode @ t @ mode / norm
+        sigma = np.sqrt(mode @ k @ mode / norm - mean**2)
+        strength = (mode @ s[:, 0]) ** 2 / norm
+        print(
+            "Dominant mode, projected fraction, fit, held-out mean, sigma, strength",
+            j,
+            weights[j] / weights.sum(),
+            d["pooled_energies"][j],
+            mean,
+            sigma,
+            strength,
+        )
+
+
 def audit(tag: str, *, feasibility: bool = False) -> None:
     """Check the independent group reductions and report unshifted grid peaks.
 
@@ -129,6 +172,20 @@ def audit(tag: str, *, feasibility: bool = False) -> None:
         groups = d["stage_residual_by_group"][:, -1, :, 0]
         np.testing.assert_allclose(y, norm.mean(0))
         np.testing.assert_allclose(rho**2, np.average(groups**2, axis=0, weights=mass))
+        if "region_sums_by_group" in d:
+            index = int(d["region_peak_index"][0])
+            sums = d["region_sums_by_group"][:, 0].sum(axis=2)
+            expected = np.column_stack(
+                (
+                    norm[:, index],
+                    mass * groups[:, index] ** 2,
+                    d["ground_validation"][:, 1],
+                    mass,
+                )
+            )
+            np.testing.assert_allclose(
+                sums, np.broadcast_to(expected[:, None], sums.shape), rtol=1e-5
+            )
         # Reconstruct X = B c and the full residual = AB c - B b.
         z = x + 1j * d["eta"]
         c = d["pooled_vectors"] @ (
@@ -167,6 +224,7 @@ def audit(tag: str, *, feasibility: bool = False) -> None:
         )
         print("Peaks, heights, residuals", np.c_[x[peak], y[peak], rho[peak]])
         if "pair_energy" in d:
+            dominant_modes(d, peak)
             ess = d["blind_importance_ess"][:, 2 : 2 + int(d["packet_width"])]
             separate = []
             for curve in d["stage_norm"][:2, :, 0]:
@@ -231,12 +289,17 @@ if __name__ == "__main__":
         action="store_true",
         help="Minimize the residual within 2% of each control maximum",
     )
-    parser.add_argument(
+    study = parser.add_mutually_exclusive_group()
+    study.add_argument(
+        "--conditioned", action="store_true", help="Audit the conditioned ion study"
+    )
+    study.add_argument(
         "--pairs", action="store_true", help="Audit the correlated pair study"
     )
     parser.add_argument("tags", nargs="*")
     args = parser.parse_args()
-    for label in args.tags or (PAIRS if args.pairs else TAGS):
+    labels = CONDITIONED if args.conditioned else (PAIRS if args.pairs else TAGS)
+    for label in args.tags or labels:
         if args.collect:
             collect(args.collect, label)
         audit(label, feasibility=args.feasibility)

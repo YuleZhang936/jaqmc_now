@@ -160,6 +160,10 @@ class PacketConfig:
         ion_checkpoint: Cation FermiNet for a many-electron residual ion.
         pair_checkpoint: Residual dication for a correlated active pair.
         pair_sampling: Sample a second valence electron opposite to the diffuse spin.
+        contact_radius: Electron contact radius in bohr for ionic product features.
+        condition_pair: Train the dependence of the residual ion on the active pair.
+        condition_ion: Couple short-range cation features to the outgoing electron.
+        polarize_ion: Include a cation dipole along the field of the outgoing electron.
         cusp: Enforce nuclear and opposite-spin cusp slopes on active pairs.
         objective: Maximize the correction-vector lower functional or minimize
             the log ratio of the upper and lower functionals.
@@ -178,6 +182,10 @@ class PacketConfig:
     ion_checkpoint: str = ""
     pair_checkpoint: str = ""
     pair_sampling: bool = False
+    contact_radius: float = Field(default=0.0, ge=0, allow_inf_nan=False)
+    condition_pair: bool = False
+    condition_ion: bool = False
+    polarize_ion: bool = False
     cusp: bool = False
     objective: Literal["lower", "ratio"] = "lower"
     environment: bool = False
@@ -187,6 +195,11 @@ class PacketConfig:
     packet_shifts: int = Field(default=16, ge=2)
     pilot_samples: int = Field(default=8192, ge=2)
     rank_tolerance: float = Field(default=1e-11, gt=0, lt=1)
+
+    @property
+    def local_width(self) -> int:
+        """Return the total number of compact cation features per axis."""
+        return self.ion_width * (1 + int(self.condition_ion) + int(self.polarize_ion))
 
 
 @configurable_dataclass

@@ -45,6 +45,7 @@ class FermiPackets(MolecularHamiltonian):
             seed,
             environment=opt.environment,
             cusp=opt.cusp,
+            contact_radius=opt.contact_radius,
         )
         if opt.pair_checkpoint:
             # Valence decay is set by the screened charge. Start at unit

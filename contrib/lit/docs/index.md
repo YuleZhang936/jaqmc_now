@@ -165,8 +165,8 @@ $$
 
 The indices count from zero within each spin block. The neutral network
 still gives the source and $E_0$. The dication supplies the signed
-spectator amplitudes. Since the factors in each product act on disjoint
-coordinates, its action is $f(H-E_0)G_{N-2}-G_{N-2}(\Delta_i+\Delta_j)f/2$.
+spectator amplitudes. By default the factors in each product act on disjoint
+coordinates. The product action is $f(H-E_0)G_{N-2}-G_{N-2}(\Delta_i+\Delta_j)f/2$.
 The first term includes the entire neutral potential. Training caches
 these spectator actions. Independent fits differentiate the complete
 products. The pair network starts at a unit radial scale in bohr and
@@ -194,6 +194,62 @@ rate $2Z_A$ around a nucleus drawn with probability proportional to
 $Z_A^2$. The weight sums over all assignments and scales. This changes
 the pilot, fits and validation together. The archived comparisons are in
 {ghsrc}`contrib/lit/examples/closed_shell/all_electron/pairs.md`.
+
+### Coupling the residual ion to the active electrons
+
+The following four-electron example trains the pair correlations and fits
+two additional sets of local cation responses. Each option defaults to off.
+
+```bash
+d=contrib/lit/examples/closed_shell/all_electron
+jaqmc lit run --yml "$d/lih.yml" \
+  lit.packet.pair_checkpoint="$d/checkpoints/lih_dication" \
+  lit.packet.pair_sampling=true lit.packet.ion_modes=72 \
+  lit.packet.ion_checkpoint="$d/checkpoints/lih_ion" \
+  lit.packet.ion_width=96 lit.packet.condition_pair=true \
+  lit.packet.condition_ion=true lit.packet.polarize_ion=true \
+  workflow.save_path=runs/lih_polar
+```
+
+For an active set $I$ and spectator coordinates $S$, define
+
+$$
+ C_b(I,S) = \exp\left[-\frac{1}{2b}
+ \sum_{i\in I,s\in S}e^{-b r_{is}}\right]-1.
+$$
+
+With `lit.packet.condition_pair`, each active pair feature $k$ multiplies
+its dication by $1+\sum_b \theta_{kb} C_b$ with $b=1,2,4$ in inverse bohr.
+All $\theta_{kb}$ start at zero and train with the pair weights. The ion
+network stays frozen. The pilot caches each signed spectator factor $g$,
+its gradient and $(H-E_0)g$. The product action includes
+$-\nabla g\cdot\nabla f$ as well as $f(H-E_0)g-g\Delta f/2$.
+Independent fits and validation differentiate the complete product.
+
+With `lit.packet.condition_ion`, each compact cation feature contributes
+a second column multiplied by $C_1$ for one active electron.
+With `lit.packet.polarize_ion`, the additional multiplier is
+$\mathbf r_i\cdot\sum_{s\ne i}\mathbf r_s/(1+|\mathbf r_i|^2)^{3/2}$.
+Positions are relative to the center of nuclear charge in atomic units.
+Each set contributes `lit.packet.ion_width` columns per axis to the joint
+fit. The long-range radial grid is unchanged.
+
+A positive `lit.packet.contact_radius` $a$ selects a separate short-range
+experiment for FermiNet pairs. The ionic products replace scalar
+electron distances $r$ by $r+\delta(r)$ with
+$\delta(r)=a\max(0,1-r/a)^3/3$. A single factor
+$\exp[-\sum_{i<j}\gamma_{ij}\delta(r_{ij})]$ supplies the radial slopes
+of the product, with $\gamma=1/4$ for equal spins and $1/2$ otherwise.
+This supersedes the active electron pair part of `cusp`. The neutral
+source stays unchanged, so its contribution can still carry contact errors.
+
+Packet runs store `region_sums_by_group` at each source's pooled projected
+maximum, fixed before validation. Dimensions are group, source, distance
+observable, bin and quantity. The archive supplies bin edges and labels.
+Each distance observable partitions the same norm, full squared residual,
+ground defect and source mass. The three partitions can overlap each other.
+The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/conditioned.md`
+study re-evaluates two frozen solutions using a separate contact proposal.
 
 ### Complementary response estimates
 
