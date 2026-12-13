@@ -43,7 +43,7 @@ def _fit_matrices(pool: NESPool, z: np.ndarray, result: dict) -> tuple[str, ...]
         if opt.folded_spectrum:
             w -= center * v
             result[f"{name}_shifted_gram"] = w.T @ w
-        elif opt.radial_order:
+        elif opt.extended_response:
             result[f"{name}_squared"] = w.T @ w
         del v, w
         result[f"{name}_overlap"] = s
@@ -52,7 +52,7 @@ def _fit_matrices(pool: NESPool, z: np.ndarray, result: dict) -> tuple[str, ...]
             action
         )
     names: tuple[str, ...] = ("fit", "refit")
-    if opt.folded_spectrum or opt.radial_order:
+    if opt.folded_spectrum or opt.extended_response:
         names += ("pooled",)
         gram = "shifted_gram" if opt.folded_spectrum else "squared"
         for key in ("overlap", "action", gram):
@@ -100,7 +100,7 @@ def fit_response(
                 result[f"{label}_folded_values"] = values
                 if not len(values):
                     logger.warning("NES %s has no window modes, only sources", label)
-            elif opt.radial_order:
+            elif opt.extended_response:
                 model = action_ordered_projection(
                     parent, result[f"{name}_action"], result[f"{name}_squared"]
                 )
@@ -265,8 +265,11 @@ def run_nes(
     fields = NESFields(net, p, root, axes)
     screening: dict = {}
     first = len(axes) + p["weight"].size
+    if cfg.nes.extended_response:
+        first = len(axes) + cfg.nes.states * (1 + len(cfg.nes.envelope_scales))
+        screening.update(envelope_scales=np.asarray(cfg.nes.envelope_scales))
     if net.radial:
-        first = len(axes) * (1 + len(net.radial.odd)) + cfg.nes.states
+        first += len(axes) * len(net.radial.odd)
         screening.update(
             radial_order=cfg.nes.radial_order,
             radial_even=np.asarray(net.radial.even),

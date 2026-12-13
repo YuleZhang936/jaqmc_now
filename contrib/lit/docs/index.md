@@ -63,8 +63,8 @@ done
 
 The default `lit.nes.projection=none` leaves the amplitudes unchanged.
 With `singlet`, the spatial amplitude for fixed spin labels is
-$P_s f(r_1,r_2)=[f(r_1,r_2)+f(r_2,r_1)]/2$. For a single nucleus
-at $R$, `singlet_odd` also projects under simultaneous inversion
+$P_s f(r_1,r_2)=[f(r_1,r_2)+f(r_2,r_1)]/2$. For an inversion-symmetric nuclear geometry
+with charge center $R$, `singlet_odd` also projects under simultaneous inversion
 $I_R:r_i\mapsto 2R-r_i$. Ground inference uses $(1+I_R)P_s/2$ and
 the response uses $(1-I_R)P_s/2$. The exact dipole center is $2R$,
 so each source $(2R_q-r_{1q}-r_{2q})g$ is odd. This projection fixes
@@ -273,6 +273,97 @@ Powers of two preserve Sobol balance. Markov-chain settings and
 `tail_weight` only affect the default `mcmc` integration. Static training
 uses the same determinant ensemble in both cases.
 
+### Molecular response from frozen states
+
+The two examples start from the nuclear geometry and train ten NES states.
+Adding the checkpoint override below skips training. Each configuration
+builds one response space for the full frequency grid.
+
+```bash
+jaqmc lit run --yml contrib/lit/examples/closed_shell/nes_h2.yml \
+  lit.nes.checkpoint=contrib/lit/examples/closed_shell/nes_molecules/h2_network.npz \
+  workflow.save_path=runs/h2_response
+jaqmc lit run --yml contrib/lit/examples/closed_shell/nes_lih.yml \
+  lit.nes.checkpoint=contrib/lit/examples/closed_shell/nes_molecules/lih_network.npz \
+  workflow.save_path=runs/lih_response
+```
+
+The default empty `lit.nes.envelope_scales` and zero `lit.nes.radial_order`
+select the derivative basis. Enabling either extension retains the frozen
+states and replaces the uncontracted derivative basis. These examples
+leave `folded_spectrum` disabled and `second_order_columns` empty. Both
+extensions preserve the size of the trained ensemble.
+
+#### Diffuse orbital replacements
+
+Each scale $0<s<1$ replaces orbital decay rates $\alpha$ by $s\alpha$
+in a copy of the spin blocks, with the original learned weights and
+features. For each frozen state let $F$ combine the signed determinants
+of its spin blocks $M$ and let $M_s$ denote the diffuse copy. The additional
+column is
+
+$$
+\left.\frac{d}{dt} F(M+tM_s)\right|_{t=0}.
+$$
+
+Multilinearity gives the sum over all single electron-column replacements.
+The derivative uses no matrix inverse and remains defined at a node.
+The archive stores the scales. Raw response columns are ordered by
+source axis, original projected states, then states for each scale in
+configuration order. The H₂ input adds 30 such columns.
+Setting `lit.nes.radial_order=0` in either example isolates this
+network-based extension and keeps the original ground estimate.
+
+#### Correlated pair replacements
+
+Positive `lit.nes.radial_order` requires opposite spins and Sobol
+integration. In the first determinant of the first network state,
+replace the last orbital of each spin by a correlated pair. For each
+up electron $i$ and down electron $j$, the product of their signed
+row cofactors multiplies both assignments of the pair function. The
+other electrons retain the learned orbitals. This construction preserves
+antisymmetry within each spin block. The two cofactors are unity for
+a single up and a single down electron. General spin purity still
+requires independent checks.
+
+For charges $Z_A$ at $R_A$, define $w_A=Z_A/\sum_B Z_B$, the center
+$C=\sum_A w_A R_A$, distances $d_{iA}=|x_i-R_A|$, mean distance
+$s_i=\sum_A w_A d_{iA}$ and spread $t_i=\sum_A w_A(d_{iA}-s_i)^2$.
+Multicenter basis functions use
+
+$$
+e^{-a s_i-b s_j}(a s_i)^n (b s_j)^m |x_i-x_j|^k t_i^l t_j^h .
+$$
+
+The response multiplies each product by the selected component of
+$x_i-C$ or $\sum_A w_A(d_{iA}-s_i)(R_A-C)$. For the diffuse products
+$b=\sum_A w_A Z_A$ and $a=2b/2^j$ for $0\le j\le 5$. The archive records
+the full tuples $(a,b,n,m,k,l,h,v)$, with $v=0,1$ selecting the vector.
+Scalar products refine the initial ground by Rayleigh-Ritz. The code
+recomputes the dipole center from this refined ground unless symmetry
+fixes it. Noncentrosymmetric systems such as LiH use `projection=none`.
+The choice of spectator determinant and the degree cutoff are
+approximations that can affect transfer to larger systems.
+
+#### Molecular quadrature
+
+`lit.nes.integration=molecular_sobol` draws each electron around a
+uniformly chosen nucleus. Compact draws have spatial density
+$a^3 e^{-a r}/(8\pi)$ with $a=2Z_A$. One uniformly chosen electron
+uses an equal mixture of eight rates $a/2^j$, $0\le j\le 7$.
+If $p_c$ and $p_d$ are the respective densities averaged over nuclei,
+the full density used for every weight is
+
+$$
+q(X)=\prod_i p_c(x_i)\,\frac{1}{N}\sum_i\frac{p_d(x_i)}{p_c(x_i)} .
+$$
+
+This proposal covers all geometries but can give very low effective
+sample sizes for several diffuse electrons. The archive reports
+`blind_importance_ess`, two independent fits, a pooled fit and the
+full equation residuals. The [molecular benchmark](https://github.com/YuleZhang936/jaqmc_now/tree/main/contrib/lit/examples/closed_shell/nes_molecules)
+compares the measured spectra with independent finite-basis calculations.
+
 ### Shared radial response for two-electron atoms
 
 The helium preset reads the frozen ten-state network and evaluates one
@@ -284,13 +375,8 @@ jaqmc lit run --yml contrib/lit/examples/he/config/nes_radial.yml \
   workflow.save_path=runs/he_radial
 ```
 
-The opt-in `lit.nes.radial_order` sets the maximum degree $p$ of correlated
-radial products. Its default of zero preserves the derivative calculation.
-Positive orders require `singlet_odd` and `atomic_sobol`, with folding
-disabled and `second_order_columns` empty. The radial basis replaces
-the uncontracted derivatives. It retains the projected network states,
-which are contractions of the first derivatives by homogeneity of the
-determinants. The network and its number of states stay fixed.
+For a single nucleus the original two-electron examples use
+`singlet_odd` with `atomic_sobol`. Here $p$ is `lit.nes.radial_order`.
 
 Let $y_i$ be the displacement of electron $i$ from the nucleus,
 $r_i=|y_i|$ and $u=|y_1-y_2|$. The product for either electron assignment is
@@ -323,7 +409,7 @@ stores $S=V^T V$, $T=V^T W$ and $K=W^T W$. The pooled model averages
 each matrix over the two independent fits. After source-preserving
 rank truncation, let $Q^T S Q=I$ and choose the columns of $Q$ to
 diagonalize $Q^T K Q$ in ascending order. In $M=Q^T T Q$ the sampled
-off-diagonal estimates can differ. The radial solver mirrors the lower
+off-diagonal estimates can differ. The extended solver mirrors the lower
 triangle, using the action on the column with smaller norm $\|WQ_j\|$.
 Ties use the average. This sampling heuristic agrees with ordinary
 Galerkin projection for symmetric $T$. The resulting real symmetric

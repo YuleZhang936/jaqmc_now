@@ -6,6 +6,7 @@
 from dataclasses import field
 from typing import Literal
 
+import numpy as np
 from pydantic import Field
 
 from jaqmc.app.molecule.config import MoleculeConfig
@@ -167,16 +168,18 @@ class NESConfig:
         learning_rate: Initial Adam rate for the energy trace.
         spin_penalty: Coefficient of total spin squared during training in Ha.
         projection: Symmetry of the frozen response. Two opposite-spin electrons
-            support ``singlet``. For atoms, ``singlet_odd`` also selects an even
-            ground state and odd dipole response about the nucleus.
+            support ``singlet``. For inversion-symmetric geometries,
+            ``singlet_odd`` also selects even ground and odd response parity.
         integration: Frozen-state integration by Markov chains or independent
-            randomized Sobol rules for two-electron atoms.
+            randomized Sobol rules centered on the nuclei.
         tail_weight: Weight of the normalized diffuse proposal in the matrix density.
         rank_tolerance: Relative cutoff on the source-orthogonal correlation matrix.
         folded_spectrum: Restrict the response to the sources and low-variance
             modes within the requested frequency window before diagonalization.
-        radial_order: Correlation degree of the two-electron atomic radial
-            complement. Zero selects the orbital derivative basis.
+        envelope_scales: Distinct positive decay multipliers below one for
+            single orbital replacements in every frozen NES state.
+        radial_order: Polynomial degree of correlated opposite-spin replacements.
+            With zero degree and no envelope scales the orbital derivatives apply.
         checkpoint: Frozen NES parameters for repeating the matrix integration.
         save_steps: Intermediate energy updates at which to save frozen networks.
         second_order_columns: Increasing prefix sizes of the graph-pivoted second
@@ -201,10 +204,11 @@ class NESConfig:
     learning_rate: float = Field(default=0.0003, gt=0)
     spin_penalty: float = Field(default=0.0, ge=0)
     projection: Literal["none", "singlet", "singlet_odd"] = "none"
-    integration: Literal["mcmc", "atomic_sobol"] = "mcmc"
+    integration: Literal["mcmc", "atomic_sobol", "molecular_sobol"] = "mcmc"
     tail_weight: float = Field(default=0.05, ge=0)
     rank_tolerance: float = Field(default=1e-6, gt=0, lt=1)
     folded_spectrum: bool = False
+    envelope_scales: tuple[float, ...] = ()
     radial_order: int = Field(default=0, ge=0, le=8)
     checkpoint: str = ""
     save_steps: tuple[int, ...] = ()
@@ -214,24 +218,42 @@ class NESConfig:
     diagnostic_omega: tuple[float, ...] = ()
     diagnostic_samples: int = Field(default=8192, ge=2)
 
+    @property
+    def extended_response(self) -> bool:
+        return bool(self.envelope_scales or self.radial_order)
+
     def __post_init__(self) -> None:
         if self.projection != "none" and self.system.electron_spins != (1, 1):
             raise ValueError("Singlet projection requires one electron of each spin")
-        if self.projection == "singlet_odd" and len(self.system.atoms) != 1:
-            raise ValueError("Odd dipole projection requires a single nucleus")
+        if self.projection == "singlet_odd":
+            atoms = self.system.atoms
+            coords = np.array([a.coords for a in atoms])
+            z = np.array([a.charge for a in atoms])
+            rel = coords - np.average(coords, axis=0, weights=z)
+            paired = np.linalg.norm(rel[:, None] + rel, axis=2) < 1e-10
+            if not (paired & (z[:, None] == z)).any(axis=1).all():
+                raise ValueError("Odd dipole projection requires inversion symmetry")
         if self.integration == "atomic_sobol" and (
             len(self.system.atoms) != 1 or sum(self.system.electron_spins) != 2
         ):
             raise ValueError("Atomic Sobol integration requires a two-electron atom")
-        if self.radial_order:
-            if self.projection != "singlet_odd" or self.integration != "atomic_sobol":
-                raise ValueError(
-                    "Radial response requires singlet_odd and atomic_sobol"
-                )
-            if self.second_order_columns or self.folded_spectrum:
-                raise ValueError(
-                    "Radial response replaces derivative screening and folding"
-                )
+        scales = self.envelope_scales
+        if len(set(scales)) != len(scales) or any(not 0 < a < 1 for a in scales):
+            raise ValueError(
+                "Envelope scales must be distinct and between zero and one"
+            )
+        if self.radial_order and (
+            min(self.system.electron_spins) < 1 or self.integration == "mcmc"
+        ):
+            raise ValueError(
+                "Radial products require opposite spins and Sobol integration"
+            )
+        if self.extended_response and (
+            self.second_order_columns or self.folded_spectrum
+        ):
+            raise ValueError(
+                "Extended response replaces derivative screening and folding"
+            )
 
 
 @configurable_dataclass

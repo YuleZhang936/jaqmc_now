@@ -9,7 +9,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from scipy import linalg
-from scipy.special import gammaincinv
+from scipy.special import gammaincinv, logsumexp
 from scipy.stats import qmc
 
 from jaqmc_contrib_lit.config import ResponseConfig
@@ -67,6 +67,45 @@ def atomic_sobol(
     return x, logq
 
 
+def molecular_sobol(
+    net: NESNetwork, rng: np.random.Generator, count: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Sample one diffuse electron and compact electrons around random nuclei.
+
+    Returns:
+        Positions and the log density marginalized over all nuclei, radial
+        rates and assignments of the diffuse electron.
+    """
+    n = net.ne
+    seed = int(rng.integers(2**32))
+    u = qmc.Sobol(4 * n + 1, scramble=True, seed=seed).random_base2(
+        (count - 1).bit_length()
+    )[:count]
+    atoms = np.asarray(net.atoms)
+    centers = (len(atoms) * u[:, 1 + 3 * n :]).astype(int)
+    rates = 2 * np.asarray(net.charges)[:, None] / 2.0 ** np.arange(8)
+    branch = (8 * n * u[:, 0]).astype(int)
+    diffuse = branch // 8
+    decay = rates[centers, 0]
+    decay[np.arange(count), diffuse] /= 2.0 ** (branch % 8)
+    radius = gammaincinv(3, np.maximum(u[:, 1 : n + 1], np.finfo(float).eps)) / decay
+    cosine = 2 * u[:, n + 1 : 2 * n + 1] - 1
+    phi = 2 * np.pi * u[:, 2 * n + 1 : 3 * n + 1]
+    sine = np.sqrt(1 - cosine**2)
+    unit = np.stack((sine * np.cos(phi), sine * np.sin(phi), cosine), axis=-1)
+    x = radius[:, :, None] * unit + atoms[centers]
+    # Marginalize in blocks to bound memory on long quadrature runs.
+    logq = np.empty(count)
+    for start in range(0, count, 8192):
+        sl = slice(start, start + 8192)
+        d = np.linalg.norm(x[sl, :, None] - atoms, axis=-1)
+        logp = 3 * np.log(rates) - d[..., None] * rates - np.log(8 * np.pi)
+        core = logsumexp(logp[..., 0], axis=-1) - np.log(len(atoms))
+        tail = logsumexp(logp, axis=(-2, -1)) - np.log(rates.size)
+        logq[sl] = core.sum(1) + logsumexp(tail - core, axis=1) - np.log(n)
+    return x, logq
+
+
 def _ground_eigensystem(
     s: np.ndarray, h: np.ndarray, projection: str
 ) -> tuple[np.ndarray, np.ndarray, float]:
@@ -117,14 +156,21 @@ def infer_ground(
         def psi(r: jax.Array) -> jax.Array:
             even = net.frozen_amplitudes(p, r, derivatives=False)[0]
             if net.radial:
-                return jnp.concatenate((even, net.radial.ground(r - net.atoms[0])))
+                return jnp.concatenate(
+                    (even, net.radial.evaluate(r, net.spectator_minors(p, r)))
+                )
             return even
 
         v, w = net.action(psi, x)
         return v, w, net.spin_squared(psi, x, v)
 
-    if net.opt.integration == "atomic_sobol":
-        x, logq = atomic_sobol(net, rng, opt.fit_samples)
+    if net.opt.integration != "mcmc":
+        sample = (
+            molecular_sobol
+            if net.opt.integration == "molecular_sobol"
+            else atomic_sobol
+        )
+        x, logq = sample(net, rng, opt.fit_samples)
     else:
         chains = Chains(guide, rng, opt.chains)
         chains.x = initial_positions(net, rng, opt.chains)
@@ -150,11 +196,8 @@ def infer_ground(
     if not roots.size:
         raise ValueError("No NES root resolved in the target spin sector")
     i = roots[0]
-    g2 = (v[:, :n] @ u[:, i]) ** 2
-    center = g2 @ x.sum(1) / g2.sum()
-    if net.opt.projection == "singlet_odd":
-        # A sampled center would inject a spurious even component in the source.
-        center = net.ne * np.asarray(net.atoms[0])
+    amplitude = v[:, :n] @ u[:, i]
+    center = net.ne * np.asarray(net.center)
     root = GroundRoot(energies[i], u[:, i], center, energies, spins, condition)
     if net.radial:
         # Only the selected NES ground mixes with the even tail correction.
@@ -170,6 +213,10 @@ def infer_ground(
         root.initial_energy = root.energy
         root.energy = refined.energy[0]
         root.radial_coefficients = refined.vectors[:, 0]
+        amplitude = v @ (transform @ root.radial_coefficients)
+    if net.opt.projection != "singlet_odd":
+        g2 = amplitude**2
+        root.center = g2 @ x.sum(1) / g2.sum()
     return root
 
 
@@ -193,11 +240,19 @@ class NESFields:
         self.fields_batch = jax.jit(jax.vmap(self.fields))
 
     def values(self, x: jax.Array) -> jax.Array:
+        opt = self.net.opt
+        psi, columns = self.net.frozen_amplitudes(
+            self.p,
+            x,
+            self.second,
+            derivatives=not opt.extended_response,
+            stretch=bool(opt.envelope_scales),
+        )
         if self.net.radial:
-            psi, states = self.net.frozen_amplitudes(self.p, x, derivatives=False)
-            extra = self.net.radial.response(x - self.net.atoms[0], self.axes)
-            return self.with_sources(psi, x, jnp.concatenate((states, extra)))
-        psi, columns = self.net.frozen_amplitudes(self.p, x, self.second)
+            extra = self.net.radial.evaluate(
+                x, self.net.spectator_minors(self.p, x), self.axes
+            )
+            columns = jnp.concatenate((columns, extra))
         return self.with_sources(psi, x, columns)
 
     def pilot_values(self, x: jax.Array) -> jax.Array:
@@ -213,7 +268,11 @@ class NESFields:
             coeff = self.root.radial_coefficients
             if coeff is None:
                 raise ValueError("Missing radial ground correction")
-            g = coeff[0] * g + self.net.radial.ground(x - self.net.atoms[0]) @ coeff[1:]
+            g = (
+                coeff[0] * g
+                + self.net.radial.evaluate(x, self.net.spectator_minors(self.p, x))
+                @ coeff[1:]
+            )
         source = (self.root.center - x.sum(0))[self.axes] * g
         return jnp.concatenate((g[None], source, columns))
 
@@ -241,7 +300,7 @@ class NESPool:
         self.guide = guide
         self.rng = rng
         self.density: Density | None = None
-        if fields.net.opt.integration == "atomic_sobol":
+        if fields.net.opt.integration != "mcmc":
             return
         x = guide.sample(rng, opt.presamples)
         values = (
@@ -277,6 +336,8 @@ class NESPool:
         """Return fresh configurations and their actual unnormalized log density."""
         opt = self.opt
         if self.density is None:
+            if self.fields.net.opt.integration == "molecular_sobol":
+                return molecular_sobol(self.fields.net, self.rng, count)
             return atomic_sobol(self.fields.net, self.rng, count)
         chains = Chains(
             self.guide, np.random.default_rng(self.rng.integers(2**63)), opt.chains

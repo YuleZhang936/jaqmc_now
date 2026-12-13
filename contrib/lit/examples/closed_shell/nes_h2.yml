@@ -1,0 +1,32 @@
+workflow:
+  seed: 3842
+lit:
+  method: nes_vmc
+  axes: z
+  eta: 0.003
+  omega:
+    minimum: 0.4
+    maximum: 0.7
+    points: 1201
+  nes:
+    system:
+      atoms:
+        - symbol: H
+          coords: [0.0, 0.0, -0.7]
+        - symbol: H
+          coords: [0.0, 0.0, 0.7]
+    states: 10
+    spin_penalty: 1.0
+    pretrain_steps: 5000
+    walkers: 1024
+    steps: 12000
+    projection: singlet_odd
+    integration: molecular_sobol
+    envelope_scales: [0.5, 0.25, 0.125]
+    radial_order: 3
+    rank_tolerance: 1.0e-8
+  response:
+    fit_samples: 524288
+    blind_samples: 131072
+    blind_groups: 5
+    batch_size: 1024

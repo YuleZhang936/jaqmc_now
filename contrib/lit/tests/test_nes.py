@@ -22,6 +22,7 @@ from jaqmc_contrib_lit.nes_sampling import (
     NESFields,
     atomic_sobol,
     infer_ground,
+    molecular_sobol,
 )
 from jaqmc_contrib_lit.nes_screening import graph_pivots
 from jaqmc_contrib_lit.nes_training import ordered_occupations
@@ -29,6 +30,7 @@ from jaqmc_contrib_lit.sampling import Guide
 
 from jaqmc.app.molecule.config import AtomConfig, MoleculeConfig
 from jaqmc.app.molecule.config.atom import AtomBuilder
+from jaqmc.utils.atomic import AtomInitialization
 
 
 def test_joint_trace_and_covariance_gradient() -> None:
@@ -190,8 +192,19 @@ def test_unsupported_frozen_projections() -> None:
     molecule = MoleculeConfig(
         atoms=[AtomConfig(symbol="H", coords=[0, 0, z]) for z in (-0.7, 0.7)]
     )
-    with pytest.raises(ValueError, match="single nucleus"):
-        NESConfig(system=molecule, projection="singlet_odd")
+    ion = MoleculeConfig(
+        atoms=[
+            AtomConfig(symbol="He", coords=[0, 0, 0]),
+            AtomConfig(
+                symbol="H",
+                coords=[0, 0, 1.5],
+                initialization=AtomInitialization(local_charge=1),
+            ),
+        ],
+        total_charge=1,
+    )
+    with pytest.raises(ValueError, match="inversion symmetry"):
+        NESConfig(system=ion, projection="singlet_odd")
     with pytest.raises(ValueError, match="two-electron atom"):
         NESConfig(system=molecule, integration="atomic_sobol")
 
@@ -453,7 +466,7 @@ def test_action_ordered_projection_preserves_exact_low_mode() -> None:
 
 
 def test_radial_config_rejects_incompatible_spaces() -> None:
-    with pytest.raises(ValueError, match="singlet_odd and atomic_sobol"):
+    with pytest.raises(ValueError, match="opposite spins and Sobol"):
         NESConfig(radial_order=2)
     with pytest.raises(ValueError, match="derivative screening"):
         NESConfig(
@@ -463,3 +476,118 @@ def test_radial_config_rejects_incompatible_spaces() -> None:
             integration="atomic_sobol",
             second_order_columns=(10,),
         )
+
+
+def test_molecular_sobol_integrates_two_center_density() -> None:
+    system = MoleculeConfig(
+        atoms=[AtomConfig(symbol="H", coords=[0, 0, z]) for z in (-0.7, 0.7)]
+    )
+    net = NESNetwork(NESConfig(system=system, integration="molecular_sobol"))
+    rng = np.random.default_rng(301)
+    x, logq = molecular_sobol(net, rng, 65536)
+    distance = np.linalg.norm(x[:, :, None] - np.asarray(net.atoms), axis=3)
+    core = np.exp(-2 * distance).mean(2) / np.pi
+    tail = np.exp(-distance / 8).mean(2) / (8 * np.pi * 8**3)
+    # A specific assignment of a compact and a diffuse electron integrates to one.
+    weight = core[:, 0] * tail[:, 1] * np.exp(-logq)
+    np.testing.assert_allclose(weight.mean(), 1, atol=0.003)
+    np.testing.assert_allclose(weight @ x[:, 0, 2] ** 2 / len(x), 1 + 0.7**2, atol=0.02)
+
+
+def test_heteronuclear_replacements_preserve_fermionic_exchange() -> None:
+    system = MoleculeConfig(
+        atoms=[
+            AtomConfig(symbol="Li", coords=[0, 0, 0]),
+            AtomConfig(symbol="H", coords=[0, 0, 3]),
+        ]
+    )
+    rng = np.random.default_rng(83)
+    with jax.enable_x64():
+        net = NESNetwork(
+            NESConfig(
+                system=system,
+                states=2,
+                determinants=2,
+                width=4,
+                layers=1,
+                envelope_scales=(0.25,),
+                radial_order=2,
+                integration="molecular_sobol",
+            )
+        )
+        p = net.initialize(rng)
+        assert net.radial is not None
+        root = GroundRoot(
+            -8.0,
+            np.array([0.7, -0.2]),
+            np.array([0.0, 0.0, 2.0]),
+            np.zeros(2),
+            np.zeros(2),
+            1.0,
+            radial_coefficients=rng.normal(size=1 + len(net.radial.even)),
+        )
+        fields = NESFields(net, p, root, (0, 2))
+        x = jnp.asarray(rng.normal(size=(4, 3)))
+        # Compare against explicit one-column replacements on both spin blocks.
+        blocks = net.orbitals(p, x)
+        replacement = net.orbitals(
+            {**p, "log_decay": p["log_decay"] + jnp.log(0.25)}, x
+        )
+        expected = jnp.zeros(2)
+        for i, block in enumerate(blocks):
+            for j in range(block.shape[-1]):
+                modified = list(blocks)
+                modified[i] = block.at[..., j].set(replacement[i][..., j])
+                expected += net.combine(tuple(modified))
+        value = fields.values(x)
+        np.testing.assert_allclose(value[5:7], expected, atol=1e-14)
+        assert np.linalg.norm(value[7:]) > 1e-10
+        for permutation in [[1, 0, 2, 3], [0, 1, 3, 2]]:
+            np.testing.assert_allclose(
+                fields.values(x[jnp.array(permutation)]), -value, atol=1e-14
+            )
+
+
+def test_projected_multicenter_response_inverts_about_molecular_center() -> None:
+    center = np.array([1.0, -1.0, 0.25])
+    system = MoleculeConfig(
+        atoms=[
+            AtomConfig(symbol="H", coords=(center + np.array([0, 0, z])).tolist())
+            for z in (-0.7, 0.7)
+        ]
+    )
+    rng = np.random.default_rng(630)
+    with jax.enable_x64():
+        net = NESNetwork(
+            NESConfig(
+                system=system,
+                states=2,
+                width=4,
+                layers=1,
+                projection="singlet_odd",
+                integration="molecular_sobol",
+                envelope_scales=(0.5,),
+                radial_order=1,
+            )
+        )
+        p = net.initialize(rng)
+        assert net.radial is not None
+        root = GroundRoot(
+            -1.0,
+            np.array([1.0, 0.0]),
+            2 * center,
+            np.zeros(2),
+            np.zeros(2),
+            1.0,
+            radial_coefficients=rng.normal(size=1 + len(net.radial.even)),
+        )
+        fields = NESFields(net, p, root, (0, 2))
+        x = jnp.asarray(rng.normal(size=(2, 3)))
+        v, w, spin = jax.jit(jax.vmap(fields.fields))(
+            jnp.stack((x + center, -x + center))
+        )
+        np.testing.assert_allclose(spin, 0, atol=1e-12)
+        for a in (v, w):
+            np.testing.assert_allclose(a[0, 0], a[1, 0], atol=1e-12)
+            np.testing.assert_allclose(a[0, 1:], -a[1, 1:], atol=1e-12)
+            assert np.isfinite(a).all()

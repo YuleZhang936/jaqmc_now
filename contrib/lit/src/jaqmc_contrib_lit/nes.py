@@ -11,7 +11,7 @@ import numpy as np
 
 from jaqmc.wavefunction.input.atomic import MoleculeFeatures
 from jaqmc_contrib_lit.config import NESConfig
-from jaqmc_contrib_lit.nes_radial import RadialComplement
+from jaqmc_contrib_lit.nes_radial import RadialComplement, last_row_cofactors
 from jaqmc_contrib_lit.network import CoulombHamiltonian, determinant
 
 
@@ -33,8 +33,9 @@ class NESNetwork(CoulombHamiltonian):
             jnp.array([a.charge for a in atoms], dtype=float),
         )
         self.opt = opt
+        self.center = jnp.average(self.atoms, axis=0, weights=self.charges)
         self.radial = (
-            RadialComplement(float(self.charges[0]), opt.radial_order)
+            RadialComplement(self.atoms, self.charges, self.spins, opt.radial_order)
             if opt.radial_order
             else None
         )
@@ -85,15 +86,21 @@ class NESNetwork(CoulombHamiltonian):
             if i < len(p["pair"]):
                 pair = layer(pair, pair, p["pair"][i]) * off_diagonal
         h = jnp.column_stack((h, jnp.ones(self.ne)))
+        return h, self.envelopes(p, features["r_ae"])
+
+    def envelopes(
+        self, p: dict, radius: jax.Array, scale: float | jax.Array = 1.0
+    ) -> tuple[jax.Array, ...]:
+        """Return spin-block envelopes with a common decay multiplier."""
         envelopes = []
         for s in self.channels:
-            radial = features["r_ae"][s]
-            decay = jnp.exp(p["log_decay"][:, :, s])
+            radial = radius[s]
+            decay = scale * jnp.exp(p["log_decay"][:, :, s])
             env = (
                 p["pi"][:, :, s, None, :] * jnp.exp(-decay[..., None, :] * radial)
             ).sum(-1)
             envelopes.append(env)
-        return h, tuple(envelopes)
+        return tuple(envelopes)
 
     def orbital_blocks(
         self, weight: jax.Array, h: jax.Array, envelopes: tuple[jax.Array, ...]
@@ -173,6 +180,32 @@ class NESNetwork(CoulombHamiltonian):
         extra = self.double_replacements(p["weight"], h, envelopes, second)
         return psi, jnp.concatenate((first, extra))
 
+    def spectator_minors(self, p: dict, x: jax.Array) -> jax.Array:
+        """Return opposite-spin cofactors of the reference NES determinant."""
+        if self.spins == (1, 1):
+            return jnp.ones(1, dtype=x.dtype)
+        up, down = self.orbitals(p, x)
+        return jnp.outer(
+            last_row_cofactors(up[0, 0]), last_row_cofactors(down[0, 0])
+        ).ravel()
+
+    def stretched_states(self, p: dict, x: jax.Array) -> tuple[jax.Array, jax.Array]:
+        """Return frozen states and sums of single diffuse column replacements."""
+        h, envelopes = self.orbital_factors(p, x)
+        blocks = self.orbital_blocks(p["weight"], h, envelopes)
+        radius = jnp.linalg.norm(x[:, None] - self.atoms, axis=-1)
+
+        def replace(scale: jax.Array) -> jax.Array:
+            diffuse = self.orbital_blocks(
+                p["weight"], h, self.envelopes(p, radius, scale)
+            )
+            # Multilinearity replaces one column at a time. No determinant inverse.
+            return jax.jvp(self.combine, (blocks,), (diffuse,))[1]
+
+        states = self.combine(blocks)
+        extra = jax.vmap(replace)(jnp.asarray(self.opt.envelope_scales))
+        return states, jnp.concatenate((states, extra.ravel()))
+
     def frozen_amplitudes(
         self,
         p: dict,
@@ -180,6 +213,7 @@ class NESNetwork(CoulombHamiltonian):
         second: jax.Array | None = None,
         *,
         derivatives: bool = True,
+        stretch: bool = False,
     ) -> tuple[jax.Array, jax.Array]:
         """Return ground-sector states and response-sector columns.
 
@@ -188,6 +222,8 @@ class NESNetwork(CoulombHamiltonian):
         """
 
         def evaluate(y: jax.Array) -> tuple[jax.Array, jax.Array]:
+            if stretch:
+                return self.stretched_states(p, y)
             if derivatives:
                 return self.amplitudes(p, y, second)
             states = self.states(p, y)
@@ -200,7 +236,7 @@ class NESNetwork(CoulombHamiltonian):
         pair = jnp.stack((x, x[::-1]))
         odd = self.opt.projection == "singlet_odd"
         if odd:
-            pair = jnp.concatenate((pair, 2 * self.atoms[0] - pair))
+            pair = jnp.concatenate((pair, 2 * self.center - pair))
         psi, columns = jax.vmap(evaluate)(pair)
         ground = (psi[0] + psi[1]) / 2
         response = (columns[0] + columns[1]) / 2
