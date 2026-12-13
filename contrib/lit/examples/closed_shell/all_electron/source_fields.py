@@ -9,6 +9,7 @@ from time import perf_counter
 
 import numpy as np
 from audit import DATA
+from jaqmc_contrib_lit.local_response import local_products, pair_exponents
 from jaqmc_contrib_lit.product_response import Correlations
 
 
@@ -57,7 +58,9 @@ def neutral_products(
     return fields, actions
 
 
-def measure(folder: Path, tag: str, index: int, output: Path) -> None:
+def measure(
+    folder: Path, tag: str, index: int, output: Path, *, local: bool = False
+) -> None:
     """Accumulate raw Gram matrices before choosing a neutral and energy zero."""
     start = perf_counter()
     with (
@@ -80,12 +83,20 @@ def measure(folder: Path, tag: str, index: int, output: Path) -> None:
         np.testing.assert_equal(len(x), 131072)
     n = int(ends[-1])
     width = sum(weights[0].shape) - 1
-    length = n + 2 * width + 6
+    start_local = n + 2 * width
+    scalar = directional = 0
+    if local:
+        for same in (False, True) if up > 1 else (False,):
+            _, keep = pair_exponents(1.0, same)
+            scalar += 2 * int(keep.sum()) * len(atoms)
+            directional += len(keep) * len(atoms)
+    length = start_local + scalar + directional + 6
     values, actions = np.empty((2, len(x), length))
     values[:, :n] = v[:, 7:]
     actions[:, :n] = w[:, 7:]
-    for first in range(0, len(x), 8192):
-        sl = slice(first, first + 8192)
+    batch = 2048 if local else 8192
+    for first in range(0, len(x), batch):
+        sl = slice(first, first + batch)
         f = Correlations.radial(x[sl], atoms, charges, up)
         dipole = center - x[sl, :, 2].sum(1)
         np.testing.assert_allclose(v[sl, 7], dipole * v[sl, 0], atol=1e-11, rtol=1e-10)
@@ -103,6 +114,21 @@ def measure(folder: Path, tag: str, index: int, output: Path) -> None:
         values[sl, -6:], actions[sl, -6:] = neutral_products(
             f, v[sl], w[sl], grad[sl], dipole, weights, c
         )
+        if local:
+            anchors = [0, 5, 6]
+            values[sl, start_local:-6], actions[sl, start_local:-6], count = (
+                local_products(
+                    x[sl],
+                    atoms,
+                    charges,
+                    up,
+                    v[sl][:, anchors] / scales,
+                    w[sl][:, anchors] / scales,
+                    grad[sl][:, :, anchors] / scales,
+                    2,
+                )
+            )
+            np.testing.assert_equal(count, scalar)
     del v, w, grad
     s, t, k = values.T @ values, values.T @ actions, actions.T @ actions
     output.mkdir(exist_ok=True, parents=True)
@@ -114,6 +140,7 @@ def measure(folder: Path, tag: str, index: int, output: Path) -> None:
         stream=stream,
         digest=digest,
         zeros=zeros,
+        local_ends=[start_local, start_local + scalar, length - 6],
         s=s,
         t=t,
         k=k,
@@ -128,6 +155,11 @@ if __name__ == "__main__":
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--index", type=int, choices=range(12))
+    parser.add_argument(
+        "--local",
+        action="store_true",
+        help="Include electron-pair scalar and dipole corrections.",
+    )
     args = parser.parse_args()
     for i in range(12) if args.index is None else [args.index]:
-        measure(args.input, args.tag, i, args.out)
+        measure(args.input, args.tag, i, args.out, local=args.local)

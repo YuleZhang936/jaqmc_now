@@ -387,6 +387,31 @@ experiment returns the dipole of each previous low mode to the neutral
 trial space. It compares three frozen neutral functions on new fitting
 and validation streams. The response is solved again for each source.
 
+### Local dipoles and independent transition measurements
+
+The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/local.md`
+experiment compares three neutral and three response spaces. The
+archived reductions support a CPU audit. The full replay also needs
+the neural checkpoints and about 100 GiB of temporary storage.
+
+```bash
+d=contrib/lit/examples/closed_shell/all_electron
+python "$d/audit_local.py" --csv /tmp/lit_local.csv
+python "$d/plot_local.py" --table /tmp/lit_local.csv --output /tmp/lit_local.png
+python "$d/audit_symmetry.py" be be_repeat
+bash "$d/reproduce_local.sh" runs/local_replay
+```
+
+Two residual updates select 16 real directions from local electron
+pair products. Signed divergence controls estimate the first two
+transition moments across disjoint fitting groups. The low dipoles
+then enter a new full-band solve. Both Be fits meet the two energy
+and two strength targets at their point estimates. Independent
+integration leaves the energies uncertain. The first-peak equation
+residual exceeds one in both Be and LiH. The separate symmetry
+measurement quantifies how much squared defect lies outside two
+even symmetry sectors.
+
 ### Correlated exponential envelopes and atomic validation
 
 ```bash

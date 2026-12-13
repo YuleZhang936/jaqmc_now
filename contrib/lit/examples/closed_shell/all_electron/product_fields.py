@@ -5,12 +5,14 @@
 
 import argparse
 import hashlib
+from collections.abc import Callable
 from pathlib import Path
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 from audit import DATA
+from jaqmc_contrib_lit.ion_relaxation import RelaxedFields
 from jaqmc_contrib_lit.nes_sampling import molecular_sobol
 from jaqmc_contrib_lit.product_response import action_with_gradients
 from jaqmc_contrib_lit.sampling import batched
@@ -18,12 +20,17 @@ from joint_fields import build_fields
 from relax_ions import restore
 
 
-def cache(
-    tag: str, source: Path, checkpoint: Path, folder: Path, *, fresh: bool = False
-) -> None:
-    """Keep the old span, its two fitted lines and the previous peak solutions."""
-    p = restore(tag, True)
-    net = p.net
+def frozen_fields(
+    p: RelaxedFields, tag: str, source: Path, checkpoint: Path
+) -> tuple[
+    Callable[[jax.Array], jax.Array], int, np.ndarray, np.ndarray, np.ndarray, str
+]:
+    """Restore signed parent fields shared by integration and symmetry checks.
+
+    Returns:
+        Evaluator, seed, energy zeros, prefix sizes, two complex shifts and the
+        hash of the previous evaluation pool.
+    """
     fields, seed, zeros, ends = build_fields(p, tag, source, checkpoint)
     with np.load(source / f"{tag}_joint.npz") as d:
         np.testing.assert_equal(seed, int(d["seed"]))
@@ -52,6 +59,16 @@ def cache(
         projected = b @ coeff
         return jnp.concatenate((v[2:3], projected[:6], b[: ends[-1]], projected[6:]))
 
+    return frozen, seed, zeros, ends, z, previous
+
+
+def cache(
+    tag: str, source: Path, checkpoint: Path, folder: Path, *, fresh: bool = False
+) -> None:
+    """Keep the old span, its two fitted lines and the previous peak solutions."""
+    p = restore(tag, True)
+    net = p.net
+    frozen, seed, zeros, ends, z, previous = frozen_fields(p, tag, source, checkpoint)
     batch = jax.jit(jax.vmap(lambda x: action_with_gradients(net, frozen, x, 7)))
     mix = 0.5 / max(net.ne - 2, 1)
     folder.mkdir(exist_ok=True, parents=True)

@@ -1,5 +1,10 @@
 # Dipole spectra with a residual ion
 
+The [local dipole study](local.md) crosses three neutral functions
+with three shared response spaces. Divergence controls reduce noise
+in the weak Be line. Independent measurements test both Be energies,
+the complete LiH spectrum and the effect of symmetry on the residual.
+
 The [trained correlation study](product.md) reuses coordinate derivatives
 of frozen neural functions to fit nonlinear corrections. It compares
 length and velocity dipoles, independently remeasures the Be energy
