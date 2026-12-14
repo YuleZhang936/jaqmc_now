@@ -415,6 +415,30 @@ projection over axial rotations, reflections and spin reversal.
 The archived signed cross moments allow separate checks with the
 original and projected dipole sources.
 
+### Angular channels and ionization
+
+The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/channels.md`
+study tests a single Hermitian response on Be and LiH at 0.003 Ha.
+The archived solutions support peak extraction, inter-seed comparisons
+and an adaptive compression test on previously unused frequency points.
+
+```bash
+d=contrib/lit/examples/closed_shell/all_electron
+python "$d/audit_channels.py" --out /tmp/lit_bands
+python "$d/compress_channels.py" --output /tmp/lit_bands/compression.npz
+python "$d/plot_channels.py" --output /tmp/lit_bands/channels.png
+bash "$d/reproduce_channels.sh" runs/channel_replay
+```
+
+The response keeps the first two in-band poles and projects the
+remaining space in order of increasing action norm. A local ionic
+dipole variation couples to scalar and quadrupole harmonics of the
+removed electron. The axial molecule also gains long-range d and f
+waves. The study compares two residual-driven updates with the full
+candidate space. It reports sensitivity to the independent LiH
+control and distinguishes the equation residual in real space from
+the compression error inside the fitted model.
+
 ### Correlated exponential envelopes and atomic validation
 
 ```bash

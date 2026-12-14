@@ -27,6 +27,7 @@ def solution(
     checkpoint: Path,
     *,
     controlled: bool = False,
+    full_basis: bool = False,
 ) -> tuple[Callable[[jax.Array], jax.Array], int, float, np.ndarray]:
     """Restore the signed local solution before differentiating any factors.
 
@@ -34,6 +35,8 @@ def solution(
         Evaluator for the ground, source, two pole functions, real and
         imaginary responses, seed, energy zero and complex shifts. The
         controlled run prepends the three previous fields for divergences.
+        With ``full_basis``, return the neutral and all response columns
+        starting with the source, before contraction with the solutions.
     """
     base, seed, zeros, _, _, _ = frozen_fields(parent, tag, DATA, checkpoint)
     net = parent.net
@@ -102,6 +105,8 @@ def solution(
         fields = jnp.concatenate(
             (phi[None], v[8:], (u[:, None] * dense[1:, 1:]).ravel(), *scalar, *vector)
         )
+        if full_basis:
+            return jnp.concatenate((g[None], fields))
         result = jnp.concatenate((jnp.stack((g, phi)), fields @ columns))
         return jnp.concatenate((v[:3], result)) if controlled else result
 

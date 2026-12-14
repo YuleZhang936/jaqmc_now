@@ -188,6 +188,11 @@ The [raw H₂ matrices](h2_raw.npz) are the unprojected overlap,
 Hamiltonian and axial dipole on the two pooled fitting draws.
 Diagonalizing that original ten-state system gives nine transitions.
 
+The [orbital-space comparison](../all_electron/channels.md#reference-sensitivity)
+extends the LiH control to 120 transitions and eight different orbital
+spaces. It reports the sensitivity of bound peaks and above-threshold
+intensities to the finite representation.
+
 The [reference script](reference.py) diagonalizes the symmetric two-active-electron
 configuration interaction (CI) Hamiltonian in the ground and dipole
 symmetry sectors. It includes 30 final states. [H₂](h2_reference.csv)

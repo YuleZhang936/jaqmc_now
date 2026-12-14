@@ -37,8 +37,14 @@ def singlets(
     return energy, amplitude + amplitude.transpose(0, 2, 1)
 
 
-def spectrum(mol: gto.Mole, omega: np.ndarray, axis_irrep: str) -> np.ndarray:
-    """Return a broadened axial spectrum with two active electrons.
+def transitions(
+    mol: gto.Mole, axis_irrep: str, roots: int
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """Compute axial absorption lines with two active electrons.
+
+    Returns:
+        Excitation energies, transition moments and the threshold for
+        leaving one electron in the same frozen-core orbital space.
 
     Raises:
         RuntimeError: The molecular Hartree-Fock calculation failed.
@@ -56,15 +62,21 @@ def spectrum(mol: gto.Mole, omega: np.ndarray, axis_irrep: str) -> np.ndarray:
     eri = ao2mo.kernel(mol, orbitals, compact=True)
     irrep = symm.irrep_name2id(mol.groupname, axis_irrep)
     if irrep == 0:
-        energies, states = singlets(h, eri, labels, 0, 31)
+        energies, states = singlets(h, eri, labels, 0, roots + 1)
         energy, ground = energies[0], states[0]
         excited, response = energies[1:], states[1:]
     else:
         e, g = singlets(h, eri, labels, 0, 1)
         energy, ground = e[0], g[0]
-        excited, response = singlets(h, eri, labels, irrep, 30)
+        excited, response = singlets(h, eri, labels, irrep, roots)
     moments = 2 * (response * (dipole @ ground)).sum((1, 2))
-    return (moments**2 / ((excited - energy - omega[:, None]) ** 2 + 0.003**2)).sum(1)
+    return excited - energy, moments, float(np.linalg.eigvalsh(h)[0] - energy)
+
+
+def spectrum(mol: gto.Mole, omega: np.ndarray, axis_irrep: str) -> np.ndarray:
+    """Return a broadened axial spectrum with two active electrons."""
+    gaps, moments, _ = transitions(mol, axis_irrep, 30)
+    return (moments**2 / ((gaps - omega[:, None]) ** 2 + 0.003**2)).sum(1)
 
 
 def main() -> None:

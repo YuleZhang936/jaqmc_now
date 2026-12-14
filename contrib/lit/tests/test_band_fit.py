@@ -5,7 +5,12 @@
 
 import numpy as np
 import pytest
-from jaqmc_contrib_lit.band_fit import dress_low_band, project_low_band, solve_band
+from jaqmc_contrib_lit.band_fit import (
+    dress_low_band,
+    locked_projection,
+    project_low_band,
+    solve_band,
+)
 from jaqmc_contrib_lit.orbital import Ritz
 from jaqmc_contrib_lit.packet_bounds import ResponseForms
 
@@ -82,3 +87,33 @@ def test_low_mode_dressing_matches_direct_full_action_minimum() -> None:
     np.testing.assert_allclose(result.energy[0], (v @ expected) @ (action @ expected))
     np.testing.assert_allclose(result.vectors.T @ result.vectors, np.eye(9), atol=1e-12)
     np.testing.assert_allclose(result.vectors @ result.dipoles, dipole)
+
+
+def test_locked_projection_recovers_exact_complement_and_spectral_weight() -> None:
+    rng = np.random.default_rng(1851)
+    fields = rng.normal(size=(21, 6))
+    overlap = fields.T @ fields
+    u = np.linalg.inv(np.linalg.cholesky(overlap).T)
+    energies = np.array([0.1, 0.35, 0.38, 0.39, 0.42, 0.61])
+    h = fields @ (u * energies) @ np.linalg.inv(u)
+    dipoles = u.T @ overlap[:, :1]
+    fixed = Ritz(energies[:1], u[:, :1], dipoles[:1] * 1.05)
+    span = rng.normal(size=(6, 6))
+    result = locked_projection(fixed, span, overlap, fields.T @ h, h.T @ h)
+    np.testing.assert_allclose(result.energy, energies)
+    z = np.linspace(0.05, 0.62, 70) + 0.003j
+    x = result.vectors @ result.amplitudes(z)[:, :, 0].T
+    source = np.eye(6)[:, :1] + 0.05 * u[:, :1] @ dipoles[:1]
+    np.testing.assert_allclose(
+        h @ x - (fields @ x) * z,
+        np.broadcast_to(fields @ source, (21, len(z))),
+        atol=1e-10,
+    )
+    y = (abs(fields @ x) ** 2).sum(0)
+    np.testing.assert_allclose(y, (source.T @ overlap @ x)[0].imag / z.imag)
+    reverse = Ritz(result.energy[::-1], result.vectors[:, ::-1], result.dipoles[::-1])
+    all_fixed = locked_projection(reverse, span, overlap, fields.T @ h, h.T @ h)
+    np.testing.assert_allclose(all_fixed.energy, energies)
+    np.testing.assert_allclose(all_fixed.vectors, result.vectors)
+    with pytest.raises(ValueError, match="trial span"):
+        locked_projection(fixed, u[:, 1:], overlap, fields.T @ h, h.T @ h)

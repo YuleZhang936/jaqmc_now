@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy import linalg
 
+from jaqmc_contrib_lit.nes_projection import action_ordered_projection
 from jaqmc_contrib_lit.orbital import Ritz
 from jaqmc_contrib_lit.packet_bounds import ResponseForms
 
@@ -208,3 +209,51 @@ def dress_low_band(model: Ritz, forms: ResponseForms, cutoff: float) -> Ritz:
     order = np.argsort(all_energy)
     q = q[:, order]
     return Ritz(all_energy[order], model.vectors @ q, q.T @ model.dipoles)
+
+
+def locked_projection(
+    fixed: Ritz,
+    span: np.ndarray,
+    overlap: np.ndarray,
+    action: np.ndarray,
+    squared: np.ndarray,
+) -> Ritz:
+    """Keep selected poles and diagonalize a single Hermitian complement.
+
+    The fixed orthonormal columns must belong to the independent trial
+    span. The leading raw columns are the physical sources. The fixed
+    dipoles may include a separately estimated variance correction.
+    Complement dipoles use the original source overlaps.
+
+    Returns:
+        A sorted set of real poles whose amplitudes use one resolvent
+        over the entire band.
+
+    Raises:
+        ValueError: The fixed modes are not orthonormal or not contained
+            in the trial span in the fitting metric.
+    """
+    u = fixed.vectors
+    n = u.shape[1]
+    metric = span.T @ overlap @ span
+    factor = linalg.cholesky((metric + metric.T) / 2, lower=True)
+    basis = linalg.solve_triangular(factor, span.T, lower=True).T
+    cross = basis.T @ overlap @ u
+    if not (
+        np.allclose(u.T @ overlap @ u, np.eye(n), atol=1e-7, rtol=1e-7)
+        and np.allclose(cross.T @ cross, np.eye(n), atol=1e-7, rtol=1e-7)
+    ):
+        raise ValueError("Expected orthonormal fixed modes in the trial span")
+    if n == basis.shape[1]:
+        order = np.argsort(fixed.energy)
+        return Ritz(fixed.energy[order], u[:, order], fixed.dipoles[order])
+    q, _ = linalg.qr(cross, mode="full")
+    free = basis @ q[:, n:]
+    dipoles = free.T @ overlap[:, : fixed.dipoles.shape[1]]
+    seed = Ritz(np.zeros(free.shape[1]), free, dipoles)
+    complement = action_ordered_projection(seed, action, squared)
+    energy = np.r_[fixed.energy, complement.energy]
+    vectors = np.column_stack((u, complement.vectors))
+    moments = np.vstack((fixed.dipoles, complement.dipoles))
+    order = np.argsort(energy)
+    return Ritz(energy[order], vectors[:, order], moments[order])

@@ -1,5 +1,11 @@
 # Dipole spectra with a residual ion
 
+The [ionization study](channels.md) freezes the first two fitted poles,
+solves the remaining spectrum with one Hermitian matrix and tests
+additional angular motion and ionic dipoles. It compares Be against
+experimental absorption features and examines the stability of LiH
+under changes to both the neural response and independent CI checks.
+
 The [local dipole study](local.md) crosses three neutral functions
 with three shared response spaces. Divergence controls reduce noise
 in the weak Be line. Independent measurements test both Be energies,
