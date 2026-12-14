@@ -156,7 +156,7 @@ def spectrum(
     ground = means(test["mass"][:, 0, 1])
     bands = []
     curves = []
-    whole = np.empty((len(METHODS), len(z)))
+    whole = np.empty((len(test["methods"]), len(z)))
     for p, projection in enumerate(("ordinary", "projected")):
         g = means(test["history"][:, p])
         ext = means(test["exterior"][:, p])
@@ -167,7 +167,7 @@ def spectrum(
         rho = np.sqrt(sq / mass[:, None, None])
         exterior = ext[:, :, 1][:, :, above].sum(2)
         interior = sq[:, :, above].sum(2) - exterior
-        for i, method in enumerate(METHODS):
+        for i, method in enumerate(test["methods"]):
             y = norm[0, i]
             gain = 100 * (1 - sq[:, i] / sq[:, 0])
             change = rho[:, i] - rho[:, 0]

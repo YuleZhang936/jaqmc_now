@@ -1,5 +1,10 @@
 # Dipole spectra with a residual ion
 
+The [outer electron matching study](match.md) refits short-range and
+ionic channels together. It compares independent continuum peaks,
+checks the response between frequencies, and measures the fraction
+of the dipole strength carried by the retained states.
+
 The [continuum study](scatter.md) trains the ion left behind after
 electron removal. For Be and LiH it measures the reduction in the
 full equation residual across three expansions, checks the result

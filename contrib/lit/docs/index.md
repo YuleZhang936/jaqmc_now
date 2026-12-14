@@ -479,6 +479,22 @@ python "$d/radial_limit.py" --scale 2 --output /tmp/lit_shells/radial_limit_2.np
 bash "$d/reproduce_channels.sh" runs/shell_replay --shells
 ```
 
+### Matching the outer electron to the ion
+
+The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/match.md`
+study combines a direct radial integral with the sampled many-electron
+Hamiltonian. It measures both the continuum and the complete equation
+on independent configurations. Comparisons cover the two-seed peak
+positions and heights, the resolvent identity between shifts, and the
+total oscillator strength in the fitted Hermitian model.
+
+```bash
+d=contrib/lit/examples/closed_shell/all_electron
+python "$d/audit_match.py" --out /tmp/lit_match
+python "$d/plot_match.py" --output /tmp/lit_match/match.png
+bash "$d/reproduce_match.sh" runs/match_replay
+```
+
 ### Training the ion for the continuum response
 
 The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/scatter.md`
