@@ -1,5 +1,10 @@
 # Dipole spectra with a residual ion
 
+The [mode and outgoing channel study](modes.md) trains corrections to
+signed neural wavefunctions and separately reduces the residual ion's
+energy spread. It tests both changes together across the full Be and
+axial LiH spectra with angular projection and spatially resolved errors.
+
 The [core and radial study](shells.md) tests ion polarization and
 the range of the outgoing electron on the same configurations.
 It compares additional Be resonances to absorption and transmission

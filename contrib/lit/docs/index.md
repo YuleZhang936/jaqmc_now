@@ -479,6 +479,22 @@ python "$d/radial_limit.py" --scale 2 --output /tmp/lit_shells/radial_limit_2.np
 bash "$d/reproduce_channels.sh" runs/shell_replay --shells
 ```
 
+### Neural mode refinement and outgoing corrections
+
+The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/modes.md`
+study tests changes to the resonant wavefunctions and the residual
+ion independently and together. The angular measurements use O(3)
+for an atom and axial O(2) for a linear molecule. The report includes
+physical residuals, held-out peak heights, oscillator strengths and
+the distribution of the defect by outermost electron distance.
+
+```bash
+d=contrib/lit/examples/closed_shell/all_electron
+python "$d/audit_modes.py" --out /tmp/lit_modes
+python "$d/plot_modes.py" --output /tmp/lit_modes/modes.png
+bash "$d/reproduce_modes.sh" runs/mode_replay
+```
+
 ### Correlated exponential envelopes and atomic validation
 
 ```bash
