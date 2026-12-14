@@ -479,6 +479,22 @@ python "$d/radial_limit.py" --scale 2 --output /tmp/lit_shells/radial_limit_2.np
 bash "$d/reproduce_channels.sh" runs/shell_replay --shells
 ```
 
+### Updating bound modes from the driven wavefunction
+
+The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/poles.md`
+study separates isolated residues by a simultaneous fit to the complex
+wavefunction. A signed neural layer learns corrections to the mode
+equations. Paired changes in energy and dipole update the poles before
+a further residual solve across the bound spectrum. The audit compares
+these updates with a fixed-intensity control and separates the resonant
+part of the residual on independent Be and axial LiH configurations.
+
+```bash
+d=contrib/lit/examples/closed_shell/all_electron
+python "$d/audit_poles.py" --out /tmp/lit_poles
+python "$d/plot_bound.py" --study pole --source /tmp/lit_poles --output /tmp/lit_poles/pole.png
+```
+
 ### Checking bound peaks and oscillator strengths
 
 The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/bound.md`

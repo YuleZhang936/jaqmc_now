@@ -60,8 +60,8 @@ def train(
     The residual already includes the integration weights applied separately
     to each candidate field. The optimizer uses relative squared errors and
     nonnegative frequency weights. The first radial block is bounded away
-    from growth at infinity. All spatial derivatives include the adjustable
-    contact slopes.
+    from growth at infinity. Real shifts target bound modes. All spatial
+    derivatives include the adjustable contact slopes.
 
     Returns:
         Learned weights and objective values at each evaluation.
@@ -76,7 +76,7 @@ def train(
         or weight.shape != (len(x),)
         or residual.shape != (len(x), len(z))
         or z.ndim != 1
-        or not np.all(z.imag > 0)
+        or not np.all(np.isfinite(z) & (z.imag >= 0))
         or importance.shape != z.shape
         or not np.all(importance >= 0)
         or importance.sum() <= 0

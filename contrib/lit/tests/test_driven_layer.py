@@ -19,7 +19,7 @@ def test_projection_gradient() -> None:
     rng = np.random.default_rng(12)
     v, w, dv, dw = rng.normal(size=(4, 51, 7))
     r = rng.normal(size=(51, 3)) + 1j * rng.normal(size=(51, 3))
-    z = np.array([0.13, 0.35, 0.71]) + 1j * np.array([0.003, 0.08, 0.1])
+    z = np.array([0.13, 0.35, 0.71]) + 1j * np.array([0.003, 0.0, 0.1])
 
     def direct(step: float) -> np.ndarray:
         u = v + step * dv

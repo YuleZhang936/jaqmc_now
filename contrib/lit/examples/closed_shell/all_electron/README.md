@@ -1,5 +1,11 @@
 # Dipole spectra with a residual ion
 
+The [bound pole study](poles.md) extracts signed modes from a complex
+response, learns shared functions from their residuals and updates
+energies and transition strengths. Separate Be and LiH samples test
+the complete subthreshold grid and the contribution of each resolved
+mode to its local equation residual.
+
 The [bound spectrum study](bound.md) compares the subthreshold peaks
 and full residuals for Be and axial LiH. It protects the fitted norm
 and dipole overlap as the wavefunction changes, checks which weak

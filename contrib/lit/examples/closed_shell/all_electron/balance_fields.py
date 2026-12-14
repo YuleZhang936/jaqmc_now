@@ -39,9 +39,8 @@ def start_point(
         elif stream == 701:
             np.testing.assert_equal(held["digests"], base["digests"])
         else:
-            np.testing.assert_equal(stream, 727)
             np.testing.assert_equal(
-                len(set(np.r_[held["digests"], base["digests"]])), 16
+                len(set(np.r_[fit["digests"], held["digests"], base["digests"]])), 24
             )
         ion = fit["labels"] == BLOCKS.index("ion")
         trial = fit["directions"][:, ion]

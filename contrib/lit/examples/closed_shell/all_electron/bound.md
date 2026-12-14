@@ -226,7 +226,7 @@ and coefficient sampling](balance.md).
 
 As a numerical check, CPU evaluation reused the same selected
 directions, amplitudes reconstructed from the reduced solve
-and cached parent inputs. On group zero of each system and seed,
+and cached parent inputs. Across all eight groups per system and seed,
 the maximum relative CPU to GPU difference across all seven
 variants, frequencies and both angular estimates was below
 $8\times10^{-13}$ for intensity and $4\times10^{-12}$ for squared

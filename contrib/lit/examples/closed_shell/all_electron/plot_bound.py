@@ -1,7 +1,7 @@
 # Copyright (c) 2026 ByteDance Ltd. and/or its affiliates
 # SPDX-License-Identifier: Apache-2.0
 
-"""Plot subthreshold peaks and the cost of preserving the initial intensity."""
+"""Plot subthreshold peaks and residuals for fixed and updated pole calculations."""
 
 import argparse
 import csv
@@ -13,9 +13,15 @@ from audit_local import TAGS
 from matplotlib.lines import Line2D
 
 
-def plot(source: Path, output: Path) -> None:
+def plot(source: Path, output: Path, study: str = "bound") -> None:
     """Plot a full comparison and higher-energy detail for each system."""
-    with (source / "bound_spectra.csv").open(encoding="utf-8") as f:
+    if study == "bound":
+        baseline, control, result = "parent", "balanced", "fixed49"
+        names = ("Parent", "Paired change", "Fixed norm and dipole")
+    else:
+        baseline, control, result = "fixed49", "background", "normalized_joint"
+        names = ("Previous 49", "Background only", "Poles and background")
+    with (source / f"{study}_spectra.csv").open(encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     fig, axes = plt.subplots(4, 2, figsize=(12, 10), layout="constrained")
     for j, title in enumerate(("Be", "LiH   ·   axial, R = 3 bohr")):
@@ -28,7 +34,7 @@ def plot(source: Path, output: Path) -> None:
                 for k in block[0]
                 if k != "tag" and block[0][k]
             }
-            x, y, err = data["ha"], data["fixed49"], data["fixed49_se"]
+            x, y, err = data["ha"], data[result], data[result + "_se"]
             high = x >= (0.3 if not j else 0.21)
             color = ("#006671", "#bc481e")[i]
             full.semilogy(
@@ -47,10 +53,10 @@ def plot(source: Path, output: Path) -> None:
                     ref = data[key]
                     full.semilogy(x, ref, ls=style, color="#424c55", lw=1.1, label=name)
                     upper.plot(x[high], ref[high], ls=style, color="#424c55", lw=1.2)
-            rho0 = data["parent_rho"]
+            rho0 = data[baseline + "_rho"]
             residual.semilogy(x, rho0, ls=":", lw=1.3, color=color)
-            residual.semilogy(x, data["fixed49_rho"], lw=1.6, color=color)
-            for key, style in (("balanced_rho", ":"), ("fixed49_rho", "-")):
+            residual.semilogy(x, data[result + "_rho"], lw=1.6, color=color)
+            for key, style in ((control + "_rho", ":"), (result + "_rho", "-")):
                 gain.plot(
                     x,
                     100 * (1 - (data[key] / rho0) ** 2),
@@ -69,11 +75,11 @@ def plot(source: Path, output: Path) -> None:
         residual.set_ylabel("Relative residual")
         gain.set_ylabel(r"Reduction in $\rho^2$ (%)")
         gain.set_xlabel("Excitation energy (Ha)")
-        for ax, prior in ((residual, "Parent"), (gain, "Paired change")):
+        for ax, prior in ((residual, names[0]), (gain, names[1])):
             ax.legend(
                 handles=[
                     Line2D([], [], ls=style, lw=1.65, color="#36454a", label=label)
-                    for style, label in ((":", prior), ("-", "Fixed norm and dipole"))
+                    for style, label in ((":", prior), ("-", names[2]))
                 ],
                 loc="best",
                 ncol=2,
@@ -89,5 +95,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=Path(__file__).parent)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--study", choices=("bound", "pole"), default="bound")
     args = parser.parse_args()
-    plot(args.source, args.output)
+    plot(args.source, args.output, args.study)

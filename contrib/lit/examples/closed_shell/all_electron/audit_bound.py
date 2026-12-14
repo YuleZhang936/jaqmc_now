@@ -98,8 +98,16 @@ def replay(tag: str, source: Path) -> Model:
         return dict(held)
 
 
-def summaries(tag: str, test: Model, tables: dict[str, list[Row]]) -> np.ndarray:
+def summaries(
+    tag: str,
+    test: Model,
+    tables: dict[str, list[Row]],
+    *,
+    report: tuple[str, ...] = ("parent", "balanced", "fixed49"),
+) -> np.ndarray:
     """Return the projected curves and record checks on every bound frequency."""
+    methods = tuple(test["methods"].tolist())
+    cols = [methods.index(k) for k in report]
     z = test["z"]
     refs = (
         {"eight_lines": partial(z)}
@@ -113,7 +121,7 @@ def summaries(tag: str, test: Model, tables: dict[str, list[Row]]) -> np.ndarray
         norm = obs[:, :, 0] / ground[:, None, None]
         rho = np.sqrt(obs[:, :, 1] / mass[:, None, None])
         np.testing.assert_((norm > 0).all() and (rho > 0).all())
-        for j, name in enumerate(METHODS):
+        for j, name in enumerate(methods):
             y = norm[0, j]
             gains = 100 * (1 - (rho[:, j] / rho[:, 0]) ** 2)
             gap = distance(obs[0, j, 2], obs[0, j, 0])
@@ -138,7 +146,7 @@ def summaries(tag: str, test: Model, tables: dict[str, list[Row]]) -> np.ndarray
             )
             row.update({k + "_pct": distance(y, v) for k, v in refs.items()})
             tables["bands"].append(row)
-            if i == 0 or name not in ("parent", "balanced", "fixed49"):
+            if i == 0 or name not in report:
                 continue
             # Detect peaks before using any reference frequencies.
             candidates = peak_checks(tag, test, method=name)
@@ -170,23 +178,59 @@ def summaries(tag: str, test: Model, tables: dict[str, list[Row]]) -> np.ndarray
                             height_error_pct=100 * (y[at] / p["height"] - 1),
                         )
                     tables["references"].append(record)
-    errors = se(norm[:, -1])
+    errors = se(norm[:, cols[-1]])
     for k, energy in enumerate(z.real):
         tables["spectra"].append(
             dict(
                 tag=tag,
                 ha=energy,
-                parent=norm[0, 0, k],
-                balanced=norm[0, 1, k],
-                fixed49=norm[0, -1, k],
-                fixed49_se=errors[k],
-                parent_rho=rho[0, 0, k],
-                balanced_rho=rho[0, 1, k],
-                fixed49_rho=rho[0, -1, k],
+                **{name: norm[0, j, k] for name, j in zip(report, cols, strict=True)},
+                **{report[-1] + "_se": errors[k]},
+                **{
+                    name + "_rho": rho[0, j, k]
+                    for name, j in zip(report, cols, strict=True)
+                },
                 **{key: v[k] for key, v in refs.items()},
             )
         )
     return norm[0]
+
+
+def compare_seeds(
+    tag: str, test: Model, curves: dict[str, np.ndarray], tables: dict[str, list[Row]]
+) -> None:
+    """Match independently detected peaks and measure seed differences."""
+    methods = test["methods"]
+    if tag.endswith("_repeat"):
+        first = tag.removesuffix("_repeat")
+        for j, name in enumerate(methods):
+            a, b = curves[first][j], curves[tag][j]
+            relative = 200 * abs(a - b) / (a + b)
+            matches = [p for p in tables["peaks"] if p["method"] == name]
+            compare_peaks(matches, first, tag, test["z"].imag[0])
+            tables["seeds"].append(
+                dict(
+                    system=first,
+                    method=name,
+                    difference_pct=200 * np.linalg.norm(a - b) / np.linalg.norm(a + b),
+                    point_rms_pct=np.sqrt(np.mean(relative**2)),
+                    point_p90_pct=np.percentile(relative, 90),
+                )
+            )
+
+
+def write_tables(out: Path, prefix: str, tables: dict[str, list[Row]]) -> None:
+    """Write one CSV per table with optional columns in first occurrence order."""
+    out.mkdir(exist_ok=True, parents=True)
+    for key, rows in tables.items():
+        with (out / f"{prefix}_{key}.csv").open("w", encoding="utf-8", newline="") as f:
+            writer = csv.DictWriter(
+                f,
+                fieldnames=list(dict.fromkeys(k for row in rows for k in row)),
+                lineterminator="\n",
+            )
+            writer.writeheader()
+            writer.writerows(rows)
 
 
 def audit(source: Path, out: Path) -> None:
@@ -197,35 +241,9 @@ def audit(source: Path, out: Path) -> None:
         test = replay(tag, source)
         curves[tag] = summaries(tag, test, tables)
         poles(tag, tables)
-        if tag.endswith("_repeat"):
-            first = tag.removesuffix("_repeat")
-            for j, name in enumerate(METHODS):
-                a, b = curves[first][j], curves[tag][j]
-                relative = 200 * abs(a - b) / (a + b)
-                matches = [p for p in tables["peaks"] if p["method"] == name]
-                compare_peaks(matches, first, tag, test["z"].imag[0])
-                tables["seeds"].append(
-                    dict(
-                        system=first,
-                        method=name,
-                        difference_pct=200
-                        * np.linalg.norm(a - b)
-                        / np.linalg.norm(a + b),
-                        point_rms_pct=np.sqrt(np.mean(relative**2)),
-                        point_p90_pct=np.percentile(relative, 90),
-                    )
-                )
+        compare_seeds(tag, test, curves, tables)
         print(tag, "checked", flush=True)
-    out.mkdir(exist_ok=True, parents=True)
-    for key, rows in tables.items():
-        with (out / f"bound_{key}.csv").open("w", encoding="utf-8", newline="") as f:
-            writer = csv.DictWriter(
-                f,
-                fieldnames=list(dict.fromkeys(k for row in rows for k in row)),
-                lineterminator="\n",
-            )
-            writer.writeheader()
-            writer.writerows(rows)
+    write_tables(out, "bound", tables)
 
 
 if __name__ == "__main__":
