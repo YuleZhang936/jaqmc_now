@@ -439,6 +439,25 @@ candidate space. It reports sensitivity to the independent LiH
 control and distinguishes the equation residual in real space from
 the compression error inside the fitted model.
 
+### Remaining error in a shared correction space
+
+The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/defect.md`
+study adds active pairs on a neural dication and tests two more
+ionic partial waves in axial LiH. Four fitting groups identify
+unstable directions before the spectral solve. The regularized
+correction preserves the fitted source overlap and grows by eight
+real directions per round. The audit checks an upper bound on the
+remaining decrease of the sampled objective and separately measures
+the full physical equation on fresh configurations.
+
+```bash
+d=contrib/lit/examples/closed_shell/all_electron
+python "$d/audit_channels.py" --pairs --out /tmp/lit_pairs
+python "$d/plot_channels.py" --pairs --output /tmp/lit_pairs/defect.png
+python "$d/ionic_gap.py"
+bash "$d/reproduce_channels.sh" runs/pair_replay --pairs
+```
+
 ### Correlated exponential envelopes and atomic validation
 
 ```bash

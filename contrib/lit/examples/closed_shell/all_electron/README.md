@@ -1,5 +1,10 @@
 # Dipole spectra with a residual ion
 
+The [residual study](defect.md) measures how much of the full
+equation residual the available trial functions can remove.
+It screens unstable pair directions, tests higher angular momenta
+and remeasures the spectrum at each step of the shared correction.
+
 The [ionization study](channels.md) freezes the first two fitted poles,
 solves the remaining spectrum with one Hermitian matrix and tests
 additional angular motion and ionic dipoles. It compares Be against

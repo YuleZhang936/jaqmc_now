@@ -35,3 +35,52 @@ def test_coupled_waves_exclude_active_electron_and_transform_as_dipoles() -> Non
         np.testing.assert_allclose(waves(y, only, 2)[4:], 0)
         grad = jax.jacfwd(lambda x: waves(x, only, 2))(y)
         assert np.isfinite(grad).all()
+
+
+def test_regular_axial_waves_match_legendre_polynomials() -> None:
+    from jaqmc_contrib_lit.multipoles import axial_waves
+    from scipy.special import eval_legendre
+
+    with jax.enable_x64():
+        r = jnp.asarray([[0.1, -0.5, 1.1], [0.7, 1.9, -1.5]])
+        weight = jnp.asarray([0.5, -1.2])
+        k = jnp.asarray([0.09, 0.4])
+        norm = np.linalg.norm(r, axis=1)
+        d = np.sqrt(1 + norm**2)
+        sine = (weight * (1 - (d / 45) ** 8) ** 3 / d)[:, None] * np.sin(d[:, None] * k)
+        exact = np.stack(
+            [
+                2
+                * (eval_legendre(degree, r[:, 2] / norm) * (norm / d) ** degree)
+                @ sine
+                for degree in range(2, 6)
+            ]
+        )
+
+        def waves(x: jax.Array) -> jax.Array:
+            return axial_waves(x, weight, 2, k, 45, 5)
+
+        np.testing.assert_allclose(waves(r), exact.ravel(), atol=1e-14)
+        hessian = jax.jacfwd(jax.jacfwd(waves))(jnp.zeros_like(r))
+        assert np.isfinite(hessian).all()
+
+
+def test_pair_dipole_is_exchange_symmetric_and_covariant() -> None:
+    from jaqmc_contrib_lit.multipoles import pair_waves
+
+    with jax.enable_x64():
+        r = jnp.asarray(np.random.default_rng(71).normal(size=(4, 3)))
+        active = jnp.array([[0, 2], [0, 3], [1, 2], [1, 3]])
+        core = jnp.array([0.1, -0.5, -0.8, 1.3])
+        waves = jnp.stack([pair_waves(r, active, core, i) for i in range(3)])
+        rotation = np.linalg.qr(np.random.default_rng(123).normal(size=(3, 3)))[0]
+        np.testing.assert_allclose(
+            pair_waves(r @ rotation, active[:, ::-1], core, 1),
+            rotation[:, 1] @ waves,
+            atol=1e-13,
+        )
+        np.testing.assert_allclose(
+            pair_waves(r[jnp.array([1, 0, 2, 3])], active, -jnp.roll(core, 2), 2),
+            -waves[2],
+            atol=1e-13,
+        )
