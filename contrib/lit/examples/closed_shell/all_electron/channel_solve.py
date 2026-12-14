@@ -23,6 +23,7 @@ from jaqmc_contrib_lit.orbital import Ritz
 from jaqmc_contrib_lit.packet_bounds import ResponseForms
 from jaqmc_contrib_lit.residual_growth import grow_response
 from product_solve import build
+from shell_models import compressed_measure, predict, shell_models
 from solve_ions import measure
 
 METHODS = ("constrained", "locked", "adaptive", "complete")
@@ -192,6 +193,8 @@ def evaluate(
     blind: np.ndarray,
     z: np.ndarray,
     out: dict[str, Any],
+    *,
+    compress: bool = False,
 ) -> None:
     """Measure each model on fitting and independent configurations."""
     continuum = np.flatnonzero(z.real >= out["threshold"])
@@ -226,7 +229,12 @@ def evaluate(
         out[f"{name}_dipoles"] = model.dipoles[:, 0]
         out[f"{name}_fit"] = measure(fit, c, z)
         if name not in refinements:
-            groups = np.stack([measure(g, c, z) for g in blind])
+            if compress:
+                groups, out[name + "_compression"] = compressed_measure(
+                    model, c, z, blind
+                )
+            else:
+                groups = np.stack([measure(g, c, z) for g in blind])
         if name == "paired":
             initial = c
         out[f"{name}_groups"] = groups
@@ -247,7 +255,9 @@ def evaluate(
         )
 
 
-def solve(folder: Path, tag: str, output: Path, *, pairs: bool = False) -> None:
+def solve(
+    folder: Path, tag: str, output: Path, *, pairs: bool = False, shells: bool = False
+) -> None:
     """Compare constrained, locked and expanded models on held-out scrambles."""
     start = perf_counter()
     with (
@@ -268,7 +278,7 @@ def solve(folder: Path, tag: str, output: Path, *, pairs: bool = False) -> None:
     digests = []
     seconds = []
 
-    validation = 401 if pairs else 397
+    validation = 431 if shells else (401 if pairs else 397)
 
     def read(i: int) -> np.ndarray:
         with np.load(folder / f"{i}.npz") as m:
@@ -311,8 +321,9 @@ def solve(folder: Path, tag: str, output: Path, *, pairs: bool = False) -> None:
     )
     continuum = np.flatnonzero(z.real >= threshold)
     refinements: dict[str, DefectStep] = {}
-    if pairs:
-        variants = pair_models(fixed, span, size, waves, fit, training[:, 0], out)
+    if pairs or shells:
+        build_variants = shell_models if shells else pair_models
+        variants = build_variants(fixed, span, size, waves, fit, training[:, 0], out)
         paired = variants["paired"]
         refinements = pair_refinement(paired, base, size, fit, z, out)
         out["methods"] = (*variants, *refinements)
@@ -333,14 +344,16 @@ def solve(folder: Path, tag: str, output: Path, *, pairs: bool = False) -> None:
     blind = np.stack([read(i) for i in range(4, 12)])
     np.testing.assert_equal(len(set(digests)), 12)
     out.update(digests=digests, field_seconds=seconds, mass=blind[:, 0, 0, 0])
-    if pairs:
+    if pairs or shells:
         for name, variant in variants.items():
             # Characterize every low pole, including any spurious intruders.
             poles = variant.vectors[:, variant.energy <= fixed.energy[-1]]
             out[f"{name}_moments"] = np.stack(
                 [(poles * (g @ poles)).sum(1) for g in (fit, *blind)]
             )
-    evaluate(models, fixed, refinements, fit, blind, z, out)
+    evaluate(models, fixed, refinements, fit, blind, z, out, compress=shells)
+    if shells:
+        predict(variants["paired"], fit, blind, out)
     out["total_seconds"] = perf_counter() - start
     output.parent.mkdir(exist_ok=True, parents=True)
     np.savez_compressed(output, **out)
@@ -351,10 +364,14 @@ if __name__ == "__main__":
     parser.add_argument("tag")
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument(
+    experiment = parser.add_mutually_exclusive_group()
+    experiment.add_argument(
+        "--shells", action="store_true", help="Compare core and radial extensions."
+    )
+    experiment.add_argument(
         "--pairs",
         action="store_true",
         help="Test active pairs on independent stream 401.",
     )
     args = parser.parse_args()
-    solve(args.input, args.tag, args.output, pairs=args.pairs)
+    solve(args.input, args.tag, args.output, pairs=args.pairs, shells=args.shells)

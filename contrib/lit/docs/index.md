@@ -458,6 +458,27 @@ python "$d/ionic_gap.py"
 bash "$d/reproduce_channels.sh" runs/pair_replay --pairs
 ```
 
+### Core polarization and radial convergence
+
+The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/shells.md`
+study fits vector ionic factors and extends each outgoing channel
+with two overlapping radial shells. Independent evaluation includes
+frequencies beyond the grid used for residual selection. The Be
+comparison measures contrast at experimental wavelengths. A separate
+hydrogen calculation tests radial convergence against the analytic
+bound and continuum transform. The scale argument multiplies both
+the radius and mode count and divides the half-width by that factor.
+
+```bash
+d=contrib/lit/examples/closed_shell/all_electron
+python "$d/audit_channels.py" --shells --out /tmp/lit_shells
+python "$d/absorption.py" --output /tmp/lit_shells/be_features.csv
+python "$d/resolution.py" --output /tmp/lit_shells/resolution.csv
+python "$d/plot_shells.py" --output /tmp/lit_shells/shells.png
+python "$d/radial_limit.py" --scale 2 --output /tmp/lit_shells/radial_limit_2.npz
+bash "$d/reproduce_channels.sh" runs/shell_replay --shells
+```
+
 ### Correlated exponential envelopes and atomic validation
 
 ```bash

@@ -5,6 +5,7 @@
 
 import argparse
 import hashlib
+from collections.abc import Callable
 from pathlib import Path
 from time import perf_counter
 
@@ -12,13 +13,84 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from audit import DATA
+from jaqmc_contrib_lit.ion_relaxation import RelaxedFields
+from jaqmc_contrib_lit.ionic_motion import correlated_pair, exterior_waves
 from jaqmc_contrib_lit.multipoles import axial_waves, coupled_waves, pair_waves
 from jaqmc_contrib_lit.nes_sampling import molecular_sobol
 from relax_ions import restore
 from symmetry import solution
 
 
-def measure(tag: str, checkpoint: Path, folder: Path, *, pairs: bool = False) -> None:
+def expand(
+    base: Callable[[jax.Array], jax.Array],
+    parent: RelaxedFields,
+    tag: str,
+    seed: int,
+    pairs: bool,
+    leg: Path | None,
+) -> tuple[Callable[[jax.Array], jax.Array], int]:
+    """Return the extended wavefunction evaluator and its added width."""
+    ion = parent.ion
+    molecular = len(parent.net.atoms) > 1
+
+    coefficients = None
+    size_extra = (2 if pairs else 1) * (240 + 2 * len(ion.k) * int(molecular))
+    if leg is not None:
+        with np.load(leg) as profile:
+            np.testing.assert_equal(profile["tag"], tag)
+            np.testing.assert_equal(profile["seed"], seed)
+            coefficients = jnp.asarray(profile["coefficients"])
+        size_extra = (
+            4 * len(ion.k) * int(molecular)
+            + 192
+            + 2 * len(ion.k) * (6 if molecular else 1)
+        )
+
+    def fields(x: jax.Array) -> jax.Array:
+        if pairs or coefficients is not None:
+            r = x - ion.center
+            pair = parent.pair
+            core = pair.signs * jax.vmap(pair.spectator.amplitude)(x[pair.rows])
+            blocks = [base(x)]
+            if molecular:
+                blocks.append(
+                    axial_waves(r, ion.spectators(x), 2, ion.k, ion.radius, 5)
+                )
+            if coefficients is None:
+                blocks.append(pair_waves(r, pair.active, core, 2))
+            else:
+                blocks.extend(
+                    (
+                        correlated_pair(
+                            r, pair.active, pair.rows, core, coefficients, 2
+                        ),
+                        exterior_waves(
+                            r,
+                            ion.spectators(x),
+                            2,
+                            ion.k,
+                            ion.radius,
+                            5 if molecular else 1,
+                        ).ravel(),
+                    )
+                )
+            return jnp.concatenate(blocks)
+        extra = coupled_waves(
+            x - ion.center, ion.spectators(x), 2, ion.k, ion.radius, molecular=molecular
+        )
+        return jnp.concatenate((base(x), extra))
+
+    return fields, size_extra
+
+
+def measure(
+    tag: str,
+    checkpoint: Path,
+    folder: Path,
+    *,
+    pairs: bool = False,
+    leg: Path | None = None,
+) -> None:
     """Replay fitting rows and measure both spaces on fresh scrambles."""
     start = perf_counter()
     parent = restore(tag, True)
@@ -29,24 +101,7 @@ def measure(tag: str, checkpoint: Path, folder: Path, *, pairs: bool = False) ->
     with np.load(DATA / f"{tag}_dipole_local.npz") as local:
         size = int(local["local_ends"][-1])
         digests = local["digests"]
-    molecular = len(net.atoms) > 1
-
-    def fields(x: jax.Array) -> jax.Array:
-        if pairs:
-            r = x - ion.center
-            pair = parent.pair
-            core = pair.signs * jax.vmap(pair.spectator.amplitude)(x[pair.rows])
-            blocks = [base(x)]
-            if molecular:
-                blocks.append(
-                    axial_waves(r, ion.spectators(x), 2, ion.k, ion.radius, 5)
-                )
-            blocks.append(pair_waves(r, pair.active, core, 2))
-            return jnp.concatenate(blocks)
-        extra = coupled_waves(
-            x - ion.center, ion.spectators(x), 2, ion.k, ion.radius, molecular=molecular
-        )
-        return jnp.concatenate((base(x), extra))
+    fields, size_extra = expand(base, parent, tag, seed, pairs, leg)
 
     @jax.jit
     def block(x: jax.Array, weights: jax.Array) -> jax.Array:
@@ -57,7 +112,7 @@ def measure(tag: str, checkpoint: Path, folder: Path, *, pairs: bool = False) ->
         return y.T @ y
 
     folder.mkdir(parents=True, exist_ok=True)
-    validation = 401 if pairs else 397
+    validation = 431 if leg is not None else (401 if pairs else 397)
     for stream, count, indices in (
         (353, 131072, range(4)),
         (validation, 65536, range(4, 12)),
@@ -95,7 +150,7 @@ def measure(tag: str, checkpoint: Path, folder: Path, *, pairs: bool = False) ->
             )
             np.testing.assert_equal(
                 n - 1,
-                size + (2 if pairs else 1) * (240 + 2 * len(ion.k) * int(molecular)),
+                size + size_extra,
             )
             np.testing.assert_(np.isfinite(a).all())
             np.savez(
@@ -128,11 +183,15 @@ if __name__ == "__main__":
     parser.add_argument("tag")
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument(
+    experiment = parser.add_mutually_exclusive_group()
+    experiment.add_argument(
+        "--leg", type=Path, help="Ionic coefficients for the radial extension study."
+    )
+    experiment.add_argument(
         "--pairs",
         action="store_true",
         help="Add axial g and h waves and vary two active electrons.",
     )
     args = parser.parse_args()
     with jax.enable_x64():
-        measure(args.tag, args.checkpoint, args.out, pairs=args.pairs)
+        measure(args.tag, args.checkpoint, args.out, pairs=args.pairs, leg=args.leg)

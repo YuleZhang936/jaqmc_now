@@ -1,5 +1,11 @@
 # Dipole spectra with a residual ion
 
+The [core and radial study](shells.md) tests ion polarization and
+the range of the outgoing electron on the same configurations.
+It compares additional Be resonances to absorption and transmission
+markers, predicts frequencies beyond the selection grid and checks
+the width dependence against an analytic hydrogen spectrum.
+
 The [residual study](defect.md) measures how much of the full
 equation residual the available trial functions can remove.
 It screens unstable pair directions, tests higher angular momenta

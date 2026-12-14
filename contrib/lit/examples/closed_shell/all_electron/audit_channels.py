@@ -37,19 +37,93 @@ def lih_curves(omega: np.ndarray) -> dict[str, np.ndarray]:
     return curves
 
 
-def check_growth(d: np.lib.npyio.NpzFile, tag: str) -> tuple[str, ...]:
+def check_shells(folder: Path, tag: str, d: np.lib.npyio.NpzFile) -> tuple[str, ...]:
+    """Return labels after checking core fits, radial ranks and reduced measurements."""
+    from core_fit import fit
+
+    with np.load(folder / f"{tag}_leg.npz") as leg:
+        np.testing.assert_equal(leg["tag"], tag)
+        np.testing.assert_equal(leg["seed"], d["seed"])
+        np.testing.assert_equal(len(set(leg["digests"])), 8)
+        np.testing.assert_equal(leg["count"], 32768)
+        c = leg["coefficients"]
+        expected = fit(leg["training"][None])
+        # The phase of each real eigenvector is arbitrary.
+        sign = np.sign((expected * c).sum(0))
+        np.testing.assert_allclose(c, expected * sign, rtol=2e-5, atol=1e-9)
+        np.testing.assert_equal(c[5:, 0], 0)
+        np.testing.assert_allclose(
+            (c * (leg["training"] @ c)).sum(1), leg["moments"][:4].mean(0), atol=1e-9
+        )
+        s, t, k = means(leg["moments"][4:]).transpose(1, 0, 2)
+        energy = t / s
+        print(
+            tag,
+            "core gaps, stdev, paired change and SE",
+            energy[0],
+            np.sqrt(k[0] / s[0] - energy[0] ** 2),
+            np.diff(energy[0]),
+            se(energy[:, 1] - energy[:, 0]),
+        )
+    methods = ("parent", "compact", "relaxed", "outer", "unscreened", "paired")
+    rank = len(d["parent_energies"])
+    for key in ("compact", "relaxed"):
+        retained = np.sum(d[key + "_deviation"] <= 0.5 / np.sqrt(3))
+        np.testing.assert_equal(len(d[key + "_energies"]), rank + retained)
+    rank = len(d["relaxed_energies"])
+    for key in ("outer", "unscreened"):
+        spread = d[key + "_spread"]
+        np.testing.assert_equal(spread.shape[0], 4)
+        np.testing.assert_(np.all(spread > 0))
+        rank += spread.shape[1]
+        np.testing.assert_equal(len(d[key + "_energies"]), rank)
+    relaxed = len(d["relaxed_energies"])
+    np.testing.assert_equal(len(d["shell_deviation"]), rank - relaxed)
+    count = np.sum(d["shell_deviation"] <= 0.5 / np.sqrt(3))
+    np.testing.assert_equal(len(d["paired_energies"]), relaxed + count)
+    for key in methods:
+        compressed = d[key + "_compression"]
+        np.testing.assert_(compressed[1] < 1e-9 and np.max(compressed[2:]) < 2e-6)
+    x = d["prediction"]
+    np.testing.assert_equal(x[0], d["omega"][-1])
+    np.testing.assert_allclose(np.diff(x), 0.00025)
+    for method in ("paired", "step_3"):
+        groups = d[method + "_prediction"]
+        np.testing.assert_equal(groups.shape, (8, 2, len(x)))
+        np.testing.assert_allclose(
+            groups[:, :, 0], d[method + "_groups"][:, :, -1], rtol=2e-6
+        )
+        np.testing.assert_(np.isfinite(groups).all() and (groups > 0).all())
+    return methods
+
+
+def check_growth(
+    folder: Path, d: np.lib.npyio.NpzFile, tag: str, *, shells: bool = False
+) -> tuple[str, ...]:
     """Return the model labels after checking nested fits and sample separation."""
-    np.testing.assert_equal(d["validation"], 401)
-    with np.load(DATA / f"{tag}_channels.npz") as old:
-        np.testing.assert_equal(d["digests"][:4], old["digests"][:4])
-        np.testing.assert_(set(d["digests"][4:]).isdisjoint(old["digests"]))
-    methods = ("axial", "higher") if tag.startswith("lih") else ("axial",)
-    rank = len(d[methods[-1] + "_energies"])
-    bound = float(d["deviation_limit"]) / np.sqrt(3)
-    retained = int(np.sum(d["deviation"] <= bound))
-    np.testing.assert_equal(d["stable_rank"], retained)
-    np.testing.assert_equal(len(d["paired_energies"]), rank + retained)
-    np.testing.assert_equal(len(d["unfiltered_energies"]), rank + len(d["deviation"]))
+    np.testing.assert_equal(d["validation"], 431 if shells else 401)
+    for label in ("channels", "pairs") if shells else ("channels",):
+        with np.load(DATA / f"{tag}_{label}.npz") as old:
+            np.testing.assert_equal(d["digests"][:4], old["digests"][:4])
+            np.testing.assert_(set(d["digests"][4:]).isdisjoint(old["digests"]))
+            if label == "pairs":
+                anchor = "higher" if tag.startswith("lih") else "axial"
+                np.testing.assert_allclose(
+                    d["parent_fit"], old[anchor + "_fit"], rtol=1e-5, atol=1e-7
+                )
+    if shells:
+        methods = check_shells(folder, tag, d)
+    else:
+        methods = ("axial", "higher") if tag.startswith("lih") else ("axial",)
+        rank = len(d[methods[-1] + "_energies"])
+        bound = float(d["deviation_limit"]) / np.sqrt(3)
+        retained = int(np.sum(d["deviation"] <= bound))
+        np.testing.assert_equal(d["stable_rank"], retained)
+        np.testing.assert_equal(len(d["paired_energies"]), rank + retained)
+        np.testing.assert_equal(
+            len(d["unfiltered_energies"]), rank + len(d["deviation"])
+        )
+        methods = (*methods, "unfiltered", "paired")
     labels = ("step_1", "step_2", "step_3")
     previous = d["paired_fit"][1]
     upper = previous
@@ -68,7 +142,7 @@ def check_growth(d: np.lib.npyio.NpzFile, tag: str) -> tuple[str, ...]:
             "maximum remaining gain fraction, even and odd",
             *(np.max((upper / objective)[j::2]) for j in [0, 1]),
         )
-    return (*methods, "unfiltered", "paired", *labels)
+    return (*methods, *labels)
 
 
 def check_projection(d: np.lib.npyio.NpzFile, method: str, anchor: str) -> None:
@@ -88,12 +162,39 @@ def check_projection(d: np.lib.npyio.NpzFile, method: str, anchor: str) -> None:
         np.testing.assert_allclose(projected, d[f"{method}_fit"][0], rtol=2e-6)
 
 
+def verify_models(
+    folder: Path,
+    d: np.lib.npyio.NpzFile,
+    repeat: np.lib.npyio.NpzFile,
+    base: np.lib.npyio.NpzFile,
+    tag: str,
+    *,
+    pairs: bool,
+    shells: bool,
+) -> tuple[str, ...]:
+    """Return labels after checking the trial spaces and sampling streams."""
+    if pairs or shells:
+        methods = check_growth(folder, d, tag, shells=shells)
+    else:
+        methods = METHODS + ABLATIONS if tag.startswith("lih") else METHODS
+        pivots = np.r_[d["indices_0"], d["indices_1"]]
+        np.testing.assert_(np.all(d["omega"][pivots] >= d["threshold"]))
+    np.testing.assert_equal(d["methods"], list(methods))
+    np.testing.assert_equal(repeat["methods"], d["methods"])
+    np.testing.assert_equal(d["digests"][:4], base["digests"][:4])
+    np.testing.assert_(set(d["digests"][4:]).isdisjoint(base["digests"]))
+    np.testing.assert_equal(len(set(d["digests"])), 12)
+    np.testing.assert_(set(d["digests"]).isdisjoint(repeat["digests"]))
+    np.testing.assert_allclose(d["fit_gap_change"], 0, atol=2e-6)
+    return methods
+
+
 def compare(
-    folder: Path, tag: str, *, pairs: bool = False
+    folder: Path, tag: str, *, pairs: bool = False, shells: bool = False
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Return individual peaks and band statistics with a paired seed comparison."""
     other = tag.removesuffix("_repeat") if tag.endswith("_repeat") else tag + "_repeat"
-    label = "pairs" if pairs else "channels"
+    label = "shells" if shells else ("pairs" if pairs else "channels")
     with (
         np.load(folder / f"{tag}_{label}.npz") as d,
         np.load(folder / f"{other}_{label}.npz") as repeat,
@@ -107,19 +208,9 @@ def compare(
         np.testing.assert_equal(d["omega"], base["omega"])
         np.testing.assert_equal(d["eta"], 0.003)
         np.testing.assert_equal(d["eta"], repeat["eta"])
-        if pairs:
-            methods = check_growth(d, tag)
-        else:
-            methods = METHODS + ABLATIONS if tag.startswith("lih") else METHODS
-            pivots = np.r_[d["indices_0"], d["indices_1"]]
-            np.testing.assert_(np.all(d["omega"][pivots] >= d["threshold"]))
-        np.testing.assert_equal(d["methods"], list(methods))
-        np.testing.assert_equal(repeat["methods"], d["methods"])
-        np.testing.assert_equal(d["digests"][:4], base["digests"][:4])
-        np.testing.assert_(set(d["digests"][4:]).isdisjoint(base["digests"]))
-        np.testing.assert_equal(len(set(d["digests"])), 12)
-        np.testing.assert_(set(d["digests"]).isdisjoint(repeat["digests"]))
-        np.testing.assert_allclose(d["fit_gap_change"], 0, atol=2e-6)
+        methods = verify_models(
+            folder, d, repeat, base, tag, pairs=pairs, shells=shells
+        )
         x, eta = d["omega"], float(d["eta"])
         # A common fixed fence for inter-seed and historical comparisons.
         threshold = float(ion["ion_threshold"])
@@ -192,7 +283,7 @@ def compare(
                         if ci
                         else ""
                     )
-                if pairs:
+                if pairs or shells:
                     fitted = d[method + "_fit"][0, mask]
                     baseline = d["paired_groups"][:, 1].mean(0)
                     odd = mask & (np.arange(len(x)) % 2 == 1)
@@ -210,6 +301,22 @@ def compare(
                             abs(y[0, odd] / d["paired_groups"][:, 0, odd].mean(0) - 1)
                         ),
                     )
+                if shells:
+                    prior = {
+                        "compact": "parent",
+                        "relaxed": "compact",
+                        "outer": "relaxed",
+                        "unscreened": "outer",
+                        "paired": "unscreened",
+                        "parent": "parent",
+                    }.get(method, "paired")
+                    reference = means(d[prior + "_groups"][:, 0])[:, mask]
+                    change = (
+                        100
+                        * np.linalg.norm(u - reference, axis=1)
+                        / np.linalg.norm(reference, axis=1)
+                    )
+                    row.update(prior=prior, change_pct=change[0], change_se=se(change))
                 summary.append(row)
                 if name == "above":
                     print(
@@ -228,20 +335,102 @@ def compare(
     return peaks, summary
 
 
+def low_poles(folder: Path, tag: str) -> list[dict[str, Any]]:
+    """Return independent Rayleigh checks for every pole through the locked band."""
+    rows = []
+    with np.load(folder / f"{tag}_shells.npz") as d:
+        fixed = d["parent_energies"][: int(d["locked_count"])]
+        for method in d["methods"]:
+            if method.startswith("step_"):
+                continue
+            s, t, k = means(d[method + "_moments"][1:]).transpose(1, 0, 2)
+            measured = t / s
+            energy = d[method + "_energies"][: s.shape[1]]
+            dipole = d[method + "_dipoles"][: len(energy)]
+            oscillator = 2 * energy * dipole**2
+            # At omega = E_j the coefficient of (A - E_j) u_j has
+            # magnitude |d_j| / eta. Other terms can interfere with it.
+            deviation = k - 2 * energy * t + energy**2 * s
+            contribution = (
+                abs(dipole) / d["eta"] * np.sqrt(deviation / means(d["mass"])[:, None])
+            )
+            for i, e in enumerate(energy):
+                rows.append(
+                    dict(
+                        tag=tag,
+                        method=method,
+                        locked=bool(e in fixed),
+                        fit_ha=e,
+                        strength=oscillator[i],
+                        held_ha=measured[0, i],
+                        held_se=se(measured[:, i]),
+                        stdev_ha=np.sqrt(k[0, i] / s[0, i] - measured[0, i] ** 2),
+                        pole_defect=contribution[0, i],
+                        pole_defect_se=se(contribution[:, i]),
+                    )
+                )
+    return rows
+
+
+def prediction_stats(folder: Path, tag: str) -> list[dict[str, Any]]:
+    """Return statistics on the frequencies beyond the selection band."""
+    other = tag.removesuffix("_repeat") if tag.endswith("_repeat") else tag + "_repeat"
+    rows = []
+    with (
+        np.load(folder / f"{tag}_shells.npz") as d,
+        np.load(folder / f"{other}_shells.npz") as repeat,
+    ):
+        np.testing.assert_equal(d["prediction"], repeat["prediction"])
+        x = d["prediction"][1:]
+        for method in ("paired", "step_3"):
+            key = method + "_prediction"
+            y, r = means(d[key][:, :, 1:]).transpose(1, 0, 2)
+            rho = np.sqrt(r / means(d["mass"])[:, None])
+            i = np.argmax(y[0])
+            v = repeat[key][:, 0, 1:].mean(0)
+            fit = d[key + "_fit"][0, 1:]
+            rows.append(
+                dict(
+                    tag=tag,
+                    method=method,
+                    minimum=x[0],
+                    maximum=x[-1],
+                    points=len(x),
+                    largest_ha=x[i],
+                    height=y[0, i],
+                    height_se=se(y[:, i]),
+                    mean_rho=rho[0].mean(),
+                    max_rho=rho[0].max(),
+                    fit_eval_pct=100 * np.linalg.norm(y[0] - fit) / np.linalg.norm(fit),
+                    seeds_pct=200 * np.linalg.norm(y[0] - v) / np.linalg.norm(y[0] + v),
+                )
+            )
+    return rows
+
+
 def main() -> None:
     """Write tables of independent maxima and full-grid checks."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=DATA)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("tags", nargs="*")
-    parser.add_argument(
+    experiment = parser.add_mutually_exclusive_group()
+    experiment.add_argument(
+        "--shells",
+        action="store_true",
+        help="Compare core contractions and outer shells.",
+    )
+    experiment.add_argument(
         "--pairs",
         action="store_true",
         help="Audit active pairs and nested corrections.",
     )
     args = parser.parse_args()
     args.out.mkdir(exist_ok=True, parents=True)
-    tables = [compare(args.source, tag, pairs=args.pairs) for tag in args.tags or TAGS]
+    tables = [
+        compare(args.source, tag, pairs=args.pairs, shells=args.shells)
+        for tag in args.tags or TAGS
+    ]
     if not args.tags or any(tag.startswith("lih") for tag in args.tags):
         with np.load(DATA / "lih_polar.npz") as ion:
             x = ion["omega"]
@@ -262,8 +451,22 @@ def main() -> None:
                     200 * np.linalg.norm(a - b) / np.linalg.norm(a + b),
                 )
     names = ("pair_peaks", "pairs") if args.pairs else ("channel_peaks", "channels")
-    for i, name in enumerate(names):
-        rows = [row for pair in tables for row in pair[i]]
+    if args.shells:
+        names = ("shell_peaks", "shells")
+    reports = {
+        name: [row for pair in tables for row in pair[i]]
+        for i, name in enumerate(names)
+    }
+    if args.shells:
+        reports["shell_poles"] = [
+            row for tag in args.tags or TAGS for row in low_poles(args.source, tag)
+        ]
+        reports["prediction"] = [
+            row
+            for tag in args.tags or TAGS
+            for row in prediction_stats(args.source, tag)
+        ]
+    for name, rows in reports.items():
         with (args.out / f"{name}.csv").open("w", newline="") as stream:
             writer = csv.DictWriter(
                 stream, fieldnames=list(rows[0]), lineterminator="\n"
