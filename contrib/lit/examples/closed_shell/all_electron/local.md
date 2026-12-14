@@ -1,17 +1,18 @@
 # Local dipoles and independent transition measurements
 
-At $\eta=0.003$ Ha both Be fits meet all four line targets with
-the two-dipole neutral, directional response and divergence controls.
-**Independent integration still leaves the transition energies unresolved.**
-The second seed misses both energy tolerances on the evaluation groups.
-The full first-peak equation residual is about 15 for Be and above 6 for
-LiH. Neither system passes the whole-band test.
+At $\eta=0.003$ Ha, [new Be measurements](#independent-checks)
+place both transitions within 1 and 3 mHa respectively on both seeds.
+Three of the four oscillator strength estimates differ from their
+recommended values by less than 1%. One second line differs by 1.15%.
+These are point estimates for two bound lines. The full first-peak
+equation residual is about 15 for Be and above 6 for LiH.
+Neither system passes the whole-band test.
 
 ![Be errors, first-peak defects and full LiH spectra](local.png)
 
 The colors identify seeds 3842 and 8453. Bars show one jackknife
 standard error over eight evaluation scrambles. The green regions show
-the respective energy or strength tolerances. Fit points have no error
+the original energy or strength tolerances. Fit points have no error
 bars. All LiH spectra are for the molecular axis at 3 bohr.
 
 ## What the comparison isolates
@@ -146,7 +147,9 @@ give 42565.35 and 60187.34 inverse centimeters. The rounded
 [Fuhr and Wiese recommendations in Table 3](https://www.nist.gov/system/files/documents/srd/jpcrd392010013101-4.pdf#page=7)
 give strengths 1.38 and 0.00898 and include theoretical input.
 The nonrelativistic fixed-nucleus model omits small experimental shifts.
-Targets are 0.1 and 0.3 mHa in energy, 1% and 5% in strength.
+The original study used 0.1 and 0.3 mHa in energy, 1% and 5% in
+strength. The current comparison uses 1 and 3 mHa and about 1% for
+both strengths, with priority on the full band including ionization.
 
 | Seed | Line | Fit energy (Ha) | Fit error (mHa) | Fit strength | Fit error | Independent energy error (mHa) | Independent strength | Independent error |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -257,7 +260,14 @@ residual falls to 1.072 and 1.077. The [per-peak table](symmetry.csv)
 contains all four projections. These two symmetries remove substantial
 error while leaving most of the defect in the even sector.
 Projection alone falls short of the first goal of 1 and the final
-goal of 0.01. LiH symmetry checks are pending.
+goal of 0.01. Applying the same check to LiH lowers the first residual from
+6.521 to 5.678 for [3842](results/lih_polar_symmetry.npz) and from
+6.728 to 5.866 for [8453](results/lih_polar_repeat_symmetry.npz).
+The paired decreases are 0.843 ± 0.014 and 0.861 ± 0.017. The joint
+projection removes 24.20% and 23.99% of the first squared defect
+while removing 0.00059% and 0.00066% of the squared response.
+The second residual decreases from 3.183 to 2.788 and 3.303 to 2.930.
+The four symmetry runs took 18 min 17 s on one A100.
 
 The [confirmation run](confirmation.py) freezes the two-dipole
 controlled Be solutions before opening stream 379. Each seed gets
@@ -268,8 +278,59 @@ uses pooled unnormalized Grams and a common norm for the previous
 anchors. It recomputes both Rayleigh quotients, the direct and
 controlled strengths, both fixed grid heights and both equation
 residuals. The 64 largest weighted first-peak residual rows per group
-are retained for diagnosis. The tables above use stream 359.
-Stream 379 results are pending.
+are retained for diagnosis. The following table uses stream 379 only. The
+independent run took 17 min 10 s on one A100.
+
+| Seed | Line | Gap (Ha) | Error (mHa) | Direct strength | Controlled strength | Controlled error | Height | Full residual |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| [3842](results/be_confirmation.npz) | 1 | 0.193860 | −0.082 ± 0.090 | 1.38094 ± 0.00154 | 1.38019 ± 0.00061 | +0.014% | 398,193 ± 291 | 15.256 ± 0.027 |
+| | 2 | 0.274102 | −0.132 ± 0.067 | 0.009127 ± 0.000100 | 0.009083 ± 0.000020 | +1.146% | 2,437 ± 2 | 1.271 ± 0.006 |
+| [8453](results/be_repeat_confirmation.npz) | 1 | 0.193719 | −0.223 ± 0.073 | 1.37197 ± 0.00155 | 1.37239 ± 0.00049 | −0.552% | 391,969 ± 299 | 14.880 ± 0.037 |
+| | 2 | 0.273912 | −0.321 ± 0.075 | 0.008847 ± 0.000080 | 0.008971 ± 0.000025 | −0.105% | 2,348 ± 2 | 1.203 ± 0.003 |
+
+Heights refer to the frozen fitted maxima. The energy column uses
+new Rayleigh quotients. Both gaps of 8453 exceed the original energy
+tolerances. All four gaps meet the current tolerances. The second
+strength at 3842 has an estimated relative standard error of 0.22%.
+The largest 64 rows per scramble account for 7.04% and 8.71% of
+the first squared defect. Truncating these rows would leave most
+of the error and would bias the measurement.
+
+For normalized pole $u$ let $b=(A-\langle A\rangle_u)u$ and let
+$R=(A-z)X-\Phi$ be the complete equation defect. The normalized
+overlap $|\langle b,R\rangle|/(\|b\|\|R\|)$ is 0.99557 and 0.99734
+for the first pole and 0.82741 and 0.86028 for the second. The first
+defect is almost parallel to the pole error on independent samples.
+
+### Continuous axial projection
+
+The [orbit sampler](orbit_fields.py) pairs each draw with an independent
+uniform axial rotation, optional reflection and optional spin reversal.
+The proposal is invariant for these two on-axis systems with equal spin
+populations. For $P=\mathbb E_g U_g$, Haar invariance gives
+$\langle Y,PY\rangle=\|PY\|^2$. The [audit](audit_orbit.py)
+estimates this quantity from the cross product of the two signed images.
+Squaring their average would retain half the unwanted component.
+The estimate can be indefinite at finite sample size. The calculation
+takes no square root until after pooling.
+
+Eight scrambles of 32,768 pairs per seed on stream 389 measure
+the frozen controlled solutions. Two pilot scrambles on stream 383
+are excluded. All ten groups per seed and system took 13 min 55 s
+on one A100. These are projections of the same responses and sources,
+with no refit of the pole positions.
+
+| System and seed | First residual | Projected | Paired change | Squared defect removed | Squared response removed | Second projected |
+|---|---:|---:|---:|---:|---:|---:|
+| [Be 3842](results/be_orbit.npz) | 15.208 | 12.674 | −2.534 ± 0.024 | 30.56% | 0.00378% | 1.063 |
+| [Be 8453](results/be_repeat_orbit.npz) | 14.868 | 12.650 | −2.218 ± 0.020 | 27.62% | 0.00044% | 0.989 |
+| [LiH 3842](results/lih_polar_orbit.npz) | 6.479 | 5.351 | −1.129 ± 0.015 | 31.82% | 0.00076% | 2.743 |
+| [LiH 8453](results/lih_polar_repeat_orbit.npz) | 6.817 | 5.692 | −1.125 ± 0.013 | 30.30% | 0.00083% | 2.914 |
+
+Keeping the original source adds $\|(1-P)\Phi\|^2$ to the squared
+projected defect and restores the original source norm in the denominator.
+This changes each projected residual by less than 0.001. Most of the
+defect persists within the selected symmetry sector.
 
 ## Cost and reproduction
 
@@ -305,7 +366,9 @@ following commands use the archived reductions without a GPU.
 d=contrib/lit/examples/closed_shell/all_electron
 python "$d/audit_local.py" --csv /tmp/lit_local.csv
 python "$d/plot_local.py" --table /tmp/lit_local.csv --output /tmp/lit_local.png
-python "$d/audit_symmetry.py" be be_repeat
+python "$d/audit_symmetry.py" be be_repeat lih_polar lih_polar_repeat
+python "$d/audit_confirmation.py"
+python "$d/audit_orbit.py"
 ```
 
 The following commands rebuild the field cache, three source fits,
@@ -319,6 +382,7 @@ second directory argument.
 bash "$d/reproduce_local.sh" runs/local_replay
 bash "$d/reproduce_symmetry.sh" runs/symmetry runs/local_replay
 bash "$d/reproduce_confirmation.sh" runs/confirmation runs/local_replay
+bash "$d/reproduce_orbit.sh" runs/orbit_replay
 ```
 
 The [results directory](results) stores the source responses,

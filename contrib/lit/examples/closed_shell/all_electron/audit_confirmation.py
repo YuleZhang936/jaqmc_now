@@ -53,6 +53,11 @@ def audit(folder: Path, tag: str) -> None:
     height = np.einsum("ia,gij,ja->ga", x.conj(), gram, x).real / g
     squared = np.einsum("ia,gij,ja->ga", r.conj(), gram, r).real
     rho = np.sqrt(squared / norms[:, 4:5])
+    energy = np.diagonal(gram[:, 5:7, 16:18], axis1=1, axis2=2) / poles
+    leakage = identity[None, :, 16:18] - identity[None, :, 5:7] * energy[:, None, :]
+    variance = np.einsum("gia,gij,gja->ga", leakage, gram, leakage)
+    cross = np.einsum("gia,gij,ja->ga", leakage, gram, r)
+    alignment = abs(cross) / np.sqrt(variance * squared)
     largest = (abs(worst @ r[:, 0]) ** 2).sum(1).mean() / squared[0, 0]
     np.testing.assert_(0 <= largest <= 1)
     print(tag, "grid", z.real, "fraction in top 64", largest)
@@ -62,6 +67,7 @@ def audit(folder: Path, tag: str) -> None:
         ("controlled f", strength),
         ("height", height),
         ("rho", rho),
+        ("pole defect alignment", alignment),
     ):
         print(name, values[0], "SE", se(values))
     if tag.startswith("be"):

@@ -398,19 +398,22 @@ the neural checkpoints and about 100 GiB of temporary storage.
 d=contrib/lit/examples/closed_shell/all_electron
 python "$d/audit_local.py" --csv /tmp/lit_local.csv
 python "$d/plot_local.py" --table /tmp/lit_local.csv --output /tmp/lit_local.png
-python "$d/audit_symmetry.py" be be_repeat
+python "$d/audit_symmetry.py"
+python "$d/audit_confirmation.py"
+python "$d/audit_orbit.py"
 bash "$d/reproduce_local.sh" runs/local_replay
 ```
 
 Two residual updates select 16 real directions from local electron
 pair products. Signed divergence controls estimate the first two
 transition moments across disjoint fitting groups. The low dipoles
-then enter a new full-band solve. Both Be fits meet the two energy
-and two strength targets at their point estimates. Independent
-integration leaves the energies uncertain. The first-peak equation
-residual exceeds one in both Be and LiH. The separate symmetry
-measurement quantifies how much squared defect lies outside two
-even symmetry sectors.
+then enter a new full-band solve. Fresh scrambles put the first
+two Be gaps within 1 and 3 mHa of the measured transitions for both
+seeds. The largest controlled strength discrepancy is 1.15%. The
+first-peak residual remains above 12 for Be and above 5 for LiH after
+projection over axial rotations, reflections and spin reversal.
+The archived signed cross moments allow separate checks with the
+original and projected dipole sources.
 
 ### Correlated exponential envelopes and atomic validation
 

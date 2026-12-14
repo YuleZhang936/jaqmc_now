@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 from audit import DATA
-from audit_local import means, se
+from audit_local import TAGS, means, se
 
 
 def sectors(grams: np.ndarray) -> np.ndarray:
@@ -119,11 +119,7 @@ if __name__ == "__main__":
     parser.add_argument("--csv", type=Path)
     parser.add_argument("tags", nargs="*")
     args = parser.parse_args()
-    rows = [
-        row
-        for name in args.tags or ("be", "be_repeat")
-        for row in audit(args.source, name)
-    ]
+    rows = [row for name in args.tags or TAGS for row in audit(args.source, name)]
     if args.csv:
         with args.csv.open("w", newline="") as stream:
             writer = csv.DictWriter(
