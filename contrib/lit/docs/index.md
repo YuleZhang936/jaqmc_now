@@ -479,6 +479,23 @@ python "$d/radial_limit.py" --scale 2 --output /tmp/lit_shells/radial_limit_2.np
 bash "$d/reproduce_channels.sh" runs/shell_replay --shells
 ```
 
+### Refining resonances and testing the full response
+
+The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/resonant.md`
+study fits signed pair corrections to the previous neural response.
+It preserves the overlaps with the ground and dipole source, then
+selects shared directions from the residual of the driven equation.
+Independent test groups measure the full Be and axial LiH curves
+and both parts of the residual. A separate diagnostic minimizes the
+sampled residual at fixed intensity in the larger trial space.
+
+```bash
+d=contrib/lit/examples/closed_shell/all_electron
+python "$d/audit_resonant.py" --out /tmp/lit_resonant
+python "$d/plot_resonant.py" --output /tmp/lit_resonant/resonant.png
+bash "$d/reproduce_resonant.sh" runs/resonant_replay
+```
+
 ### Choosing a shared space from the full equation residual
 
 The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/partition.md`

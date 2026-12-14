@@ -1,5 +1,10 @@
 # Dipole spectra with a residual ion
 
+The [resonant correction study](resonant.md) refines signed many-electron
+wavefunctions while preserving fitted source overlaps. It compares eight
+models on fresh Be and LiH samples, replays the nested shared solves
+and tests how much error remains when the spectral intensity is fixed.
+
 The [adaptive channel study](partition.md) allocates new directions
 to radial and ionic channels by their reduction of the driven
 equation residual on separate samples. It checks the complete Be

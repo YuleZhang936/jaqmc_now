@@ -61,7 +61,14 @@ def previous(tag: str) -> tuple[np.ndarray, np.ndarray, np.ndarray, int, int, fl
 
 
 def cache(tag: str, profile: Path, dev: Path, test: Path, output: Path) -> None:
-    """Reconstruct signed snapshots and spectator terms for both paired streams."""
+    """Reconstruct both original paired streams."""
+    cache_pairs(tag, profile, [(467, dev), (521, test)], output)
+
+
+def cache_pairs(
+    tag: str, profile: Path, streams: list[tuple[int, Path]], output: Path
+) -> None:
+    """Reconstruct signed snapshots and spectator terms on specified paired streams."""
     start = perf_counter()
     parent = restore(tag, True)
     ion, net = parent.ion, parent.net
@@ -75,7 +82,7 @@ def cache(tag: str, profile: Path, dev: Path, test: Path, output: Path) -> None:
         np.testing.assert_allclose(d["zero"], h.shift, atol=1e-10)
         scalar = jnp.asarray(d["scalar_delta"])
         vector = jnp.asarray(d["vector_delta"])
-    with np.load(dev / "0.npz") as sample:
+    with np.load(streams[0][1] / "0.npz") as sample:
         network = neural_field(DATA / f"{tag}_trained.npz", sample)
 
     def readout(y: jax.Array) -> jax.Array:
@@ -100,7 +107,7 @@ def cache(tag: str, profile: Path, dev: Path, test: Path, output: Path) -> None:
 
     batch = jax.jit(jax.vmap(fields))
     output.mkdir(exist_ok=True, parents=True)
-    for stream, path in ((467, dev), (521, test)):
+    for stream, path in streams:
         for i in range(8):
             with np.load(path / f"{i}.npz") as d:
                 for key, value in (

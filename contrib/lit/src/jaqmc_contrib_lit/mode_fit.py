@@ -33,7 +33,8 @@ def relax_modes(
 ) -> ModeUpdate:
     r"""Minimize the shifted action of each low mode in a common complement.
 
-    The first raw column is the dipole source. Each search direction
+    The first raw column is the dipole source for a unit-norm ground
+    state. Each search direction
     is orthogonal to the input modes and the additional frozen vectors.
     A positive penalty limits the squared change in the physical norm.
     The final triangular transform restores the input overlap matrix.
@@ -99,7 +100,8 @@ def restore_metric(
     Args:
         initial: Reference modes with normalized dipole estimates.
         tentative: Unnormalized replacements in the same raw coordinates.
-        overlap: Raw overlap with one dipole source at index zero.
+        overlap: Raw overlap with one dipole source at index zero,
+            normalized to unit ground-state norm.
         action: One-sided shifted Hamiltonian matrix.
         trial: Search directions to retain for further refinement.
 
@@ -121,4 +123,38 @@ def restore_metric(
         Ritz(initial.energy + de, v, initial.dipoles + dd),
         (delta * (s @ delta)).sum(0) / norm,
         trial,
+    )
+
+
+def transport_modes(
+    initial: Ritz,
+    tentative: np.ndarray,
+    anchors: np.ndarray,
+    overlap: np.ndarray,
+) -> Ritz:
+    """Move the mode shapes while preserving overlaps with fixed fields.
+
+    The anchor projection of each input mode is kept exactly. An upper
+    triangular map restores the input Gram in the orthogonal complement.
+    Energies and residues remain the estimates of the input model.
+
+    Args:
+        initial: Reference poles and modes.
+        tentative: Updated shapes in the same raw coordinates.
+        anchors: Fields to preserve, such as the dipole source and ground state.
+        overlap: Positive metric on the anchor and residual subspaces.
+
+    Returns:
+        Poles with the transported wavefunctions.
+    """
+    cross = anchors.T @ overlap
+    both = np.column_stack((initial.vectors, tentative))
+    projected = anchors @ linalg.solve(cross @ anchors, cross @ both, assume_a="pos")
+    old, new = np.split(both - projected, 2, axis=1)
+    transform = linalg.solve_triangular(
+        linalg.cholesky(new.T @ overlap @ new),
+        linalg.cholesky(old.T @ overlap @ old),
+    )
+    return Ritz(
+        initial.energy, initial.vectors - old + new @ transform, initial.dipoles
     )

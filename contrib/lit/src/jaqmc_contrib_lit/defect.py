@@ -33,10 +33,11 @@ def refine_defect(
     penalty: float,
     rounds: int,
     width: int,
+    drive: np.ndarray | None = None,
 ) -> Iterator[DefectStep]:
     r"""Reduce the regularized full equation residual in nested real spaces.
 
-    The first raw column is the source. Corrections preserve its fitted
+    The first raw column is the original source. Corrections preserve its fitted
     overlap with the initial response. The independent trial columns may
     include existing high-energy directions. They are whitened with the
     regularized squared action at the middle of the selection interval.
@@ -54,6 +55,9 @@ def refine_defect(
         penalty: Positive energy scale multiplying the correction norm.
         rounds: Maximum number of enrichments.
         width: Maximum number of new real directions per enrichment.
+        drive: Optional raw coefficients of an effective source after
+            separating explicit poles. Defaults to the first column.
+            The overlap constraint always uses the original source.
 
     Yields:
         A cumulative correction minimizing the squared residual plus
@@ -85,6 +89,8 @@ def refine_defect(
         raise ValueError(
             "Expected valid shifts, trial, selection and positive controls"
         )
+    if drive is not None and (drive.shape != (n,) or not np.isfinite(drive).all()):
+        raise ValueError("Expected one finite drive coefficient per field")
     if not trial.shape[1]:
         return
 
@@ -103,9 +109,11 @@ def refine_defect(
     # For A_z = W - z B, rhs = -(A_z d)* (A_z initial - Phi).
     v = s @ initial
     norm = np.sqrt(np.maximum((initial.conj() * v).sum(0).real, 0))
+    forcing = t[0] if drive is None else t.T @ drive
+    source = s[0] if drive is None else s @ drive
     rhs = d.T @ (
-        t[0, :, None]
-        - z.conj() * s[0, :, None]
+        forcing[:, None]
+        - z.conj() * source[:, None]
         - k @ initial
         + z * (t.T @ initial)
         + z.conj() * (t @ initial)
