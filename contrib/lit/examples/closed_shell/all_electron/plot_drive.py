@@ -17,9 +17,11 @@ from matplotlib.lines import Line2D
 
 def plot(source: Path, output: Path, *, study: str = "drive") -> None:
     """Compare the spectra, full residuals and controls for a shared expansion."""
-    control, alternative, proposed = (
-        (1, "Radial", "Ion change") if study == "tail" else (-2, "Untrained", "Trained")
-    )
+    control, alternative, proposed = {
+        "drive": (-2, "Untrained", "Trained"),
+        "tail": (1, "Radial", "Ion change"),
+        "balance": (3, "Compact only", "Joint, paired"),
+    }[study]
     fig, axes = plt.subplots(
         4, 2, figsize=(12, 10.5), height_ratios=(1.12, 1, 1, 1), layout="constrained"
     )
@@ -104,7 +106,9 @@ def plot(source: Path, output: Path, *, study: str = "drive") -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=DATA)
-    parser.add_argument("--study", choices=("drive", "tail"), default="drive")
+    parser.add_argument(
+        "--study", choices=("drive", "tail", "balance"), default="drive"
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     plot(args.source, args.output, study=args.study)

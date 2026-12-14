@@ -6,6 +6,7 @@
 import argparse
 import csv
 from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -137,7 +138,9 @@ def replay(tag: str, fit: Model, test: Model) -> None:
             )
 
 
-def regions(tag: str, test: Model, above: np.ndarray) -> list[Row]:
+def regions(
+    tag: str, test: Model, above: np.ndarray, controls: tuple[str, ...]
+) -> list[Row]:
     """Return paired changes in each spatial region and check the total."""
     np.testing.assert_equal(test["regions"], REGIONS)
     parts = test["splits"]
@@ -160,8 +163,8 @@ def regions(tag: str, test: Model, above: np.ndarray) -> list[Row]:
         for j, band in enumerate(("first", "second", "above", "all")):
             x = means(parts[:, :, i, :, 1, j])
             for k, r in enumerate(REGIONS):
-                for method in ("radial", "joint", "ion"):
-                    at = METHODS.index(method)
+                for method in controls:
+                    at = list(test["methods"]).index(method)
                     gain = 100 * (1 - x[:, k, at] / x[:, k, 0])
                     rows.append(
                         dict(
@@ -191,7 +194,7 @@ def bands(tag: str, fit: Model, test: Model, above: np.ndarray) -> list[Row]:
         norm = obs[:, :, 0] / means(test["mass"][:, 0, 1])[:, None, None]
         np.testing.assert_((sq > 0).all() and (norm > 0).all())
         rho = np.sqrt(sq / mass[:, None, None])
-        for j, method in enumerate(METHODS):
+        for j, method in enumerate(test["methods"]):
             gain = 100 * (1 - sq[:, j] / sq[:, 0])
             high = gain[:, above].mean(1)
             change = norm[0, j]
@@ -309,16 +312,44 @@ def analyze(
     tables["ions"].extend(ionic(tag, ion, aligned, stress))
     replay(tag, fit, test)
     tables["relax"].extend(relaxation(tag, fit, test, probe))
+    cost = dict(
+        ion_degree=ion["degree"],
+        ion_size=len(ion["coeff"]),
+        ion_s=ion["seconds"],
+        align_s=aligned["seconds"],
+        stress_s=stress["seconds"],
+        radial_columns=len(fit["directions"]) // 2,
+        rank=fit["ranks"][1],
+        shared=WIDTH * ROUNDS,
+        measure_s=fit["measurement_seconds"],
+        solve_s=fit["seconds"],
+        cache_s=test["cache_s"],
+        validation_s=test["seconds"],
+        relaxation_s=probe["seconds"],
+    )
+    return grid_tables(tag, fit, test, ("radial", "joint", "ion"), cost, tables)
+
+
+def grid_tables(
+    tag: str,
+    fit: Model,
+    test: Model,
+    controls: tuple[str, ...],
+    cost: Row,
+    tables: dict[str, list[Row]],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return projected spectra and collect common full-equation diagnostics."""
+    methods = list(test["methods"])
     z = test["z"]
     x = z.real
     above = x >= fit["threshold"]
     np.testing.assert_allclose(z[12:] - z[:-12], z.imag[0], atol=1e-12)
-    tables["regions"].extend(regions(tag, test, above))
+    tables["regions"].extend(regions(tag, test, above, controls))
     band = bands(tag, fit, test, above)
     tables["bands"].extend(band)
-    checks, _ = estimates(tag, test, len(METHODS) - 1, above)
+    checks, _ = estimates(tag, test, len(methods) - 1, above)
     tables["estimates"].extend(checks)
-    tables["peaks"].extend(peak_checks(tag, test, method="ion"))
+    tables["peaks"].extend(peak_checks(tag, test, method=methods[-1]))
     projected = means(test["history"][:, 1])
     ground = means(test["mass"][:, 0, 1])
     norm = projected[:, :, 0] / ground[:, None, None]
@@ -330,19 +361,7 @@ def analyze(
         dict(
             tag=tag,
             seed=fit["seed"],
-            ion_degree=ion["degree"],
-            ion_size=len(ion["coeff"]),
-            ion_s=ion["seconds"],
-            align_s=aligned["seconds"],
-            stress_s=stress["seconds"],
-            radial_columns=len(fit["directions"]) // 2,
-            rank=fit["ranks"][1],
-            shared=WIDTH * ROUNDS,
-            measure_s=fit["measurement_seconds"],
-            solve_s=fit["seconds"],
-            cache_s=test["cache_s"],
-            validation_s=test["seconds"],
-            relaxation_s=probe["seconds"],
+            **cost,
             above_displacement_pct=100 * ratio[0],
             above_displacement_se=100 * se(ratio),
         )
@@ -350,8 +369,8 @@ def analyze(
     if tag.startswith("be"):
         for j, (peak, dip) in enumerate(PAIRS[:2]):
             mask = (x >= (fit["threshold"] if not j else PAIRS[j - 1, 1])) & (x <= dip)
-            for method in ("parent", "ion"):
-                y = norm[0, METHODS.index(method), mask]
+            for method in ("parent", methods[-1]):
+                y = norm[0, methods.index(method), mask]
                 ha = x[mask][y.argmax()]
                 tables["markers"].append(
                     dict(
@@ -419,16 +438,29 @@ def compare_peaks(rows: list[Row], first: str, second: str, eta: float) -> None:
 
 def audit(folder: Path, out: Path) -> None:
     """Replay both stages and write tables including seed reproducibility."""
+    write_grid(folder, out, "tail", METHODS, analyze)
+
+
+def write_grid(
+    folder: Path,
+    out: Path,
+    study: str,
+    methods: tuple[str, ...],
+    assemble: Callable[
+        [str, Path, dict[str, list[Row]]], tuple[np.ndarray, np.ndarray]
+    ],
+) -> None:
+    """Write study tables with comparisons across both independent response seeds."""
     tables: dict[str, list[Row]] = defaultdict(list)
     curves = {}
     for tag in TAGS:
-        y, above = analyze(tag, folder, tables)
+        y, above = assemble(tag, folder, tables)
         curves[tag] = y
         if tag.endswith("_repeat"):
             first = tag.removesuffix("_repeat")
             previous = curves[first]
             compare_peaks(tables["peaks"], first, tag, 0.003)
-            for j, method in enumerate(METHODS):
+            for j, method in enumerate(methods):
                 row: Row = dict(system=tag.split("_")[0], method=method)
                 for label, mask in (("all", np.ones_like(above)), ("above", above)):
                     a, b = previous[j, mask], y[j, mask]
@@ -441,7 +473,7 @@ def audit(folder: Path, out: Path) -> None:
                 tables["seeds"].append(row)
     out.mkdir(exist_ok=True, parents=True)
     for name, rows in tables.items():
-        with (out / f"tail_{name}.csv").open("w", newline="") as f:
+        with (out / f"{study}_{name}.csv").open("w", newline="") as f:
             writer = csv.DictWriter(
                 f,
                 fieldnames=list(dict.fromkeys(k for row in rows for k in row)),

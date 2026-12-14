@@ -4,6 +4,7 @@
 """Signed exponential units on ordered pairs and their spectator environments."""
 
 from collections.abc import Callable
+from itertools import combinations_with_replacement
 
 import jax
 import jax.numpy as jnp
@@ -51,6 +52,7 @@ def environments(
     *,
     tangent: bool = True,
     learn_slopes: bool = False,
+    products: bool = False,
 ) -> Callable[[jax.Array], tuple[jax.Array, jax.Array, jax.Array]]:
     r"""Return log factors, features and signed prefactors for ordered removals.
 
@@ -62,6 +64,8 @@ def environments(
     and the coefficients of the bounded distance terms in the envelope.
     With ``learn_slopes`` these distance terms also enter the exponential,
     allowing each unit to adjust its contact derivatives during training.
+    Product units use the logarithms of the positive bounded distance
+    sums and keep the same common Coulomb factor.
 
     Raises:
         ValueError: Unsupported spin population or dipole component.
@@ -69,6 +73,8 @@ def environments(
     n, down = net.spins
     if n != down or n < 2 or axis not in range(3):
         raise ValueError("Expected a closed shell of at least four electrons")
+    if products and (tangent or learn_slopes):
+        raise ValueError("Product inputs require the plain signed prefactor")
     i, j = np.indices((n, n)).reshape(2, -1)
     groups = np.repeat(np.arange(2), n * n)
     left = np.tile(i, 2) + groups * n
@@ -114,6 +120,15 @@ def environments(
             sep = jnp.linalg.norm(y[:, 2:end, None] - y[:, None, end:], axis=-1)
             block = jnp.pad(jnp.exp(-sep), ((0, 0), (1, 0), (1, 0)), constant_values=1)
             prefactor = prefactor * (-jnp.linalg.det(block.at[:, 0, 0].set(0)))[:, None]
+        if products:
+            inputs = jnp.column_stack(
+                ((mapping.T @ t[roles]).reshape(len(left), -1), p @ bins)
+            )
+            return (
+                log,
+                jnp.column_stack((a.reshape(len(left), -1), jnp.log(inputs))),
+                prefactor,
+            )
         if tangent or learn_slopes:
             # Include the slopes of the bounded distances so that a
             # correction can repair a contact error of the parent state.
@@ -131,6 +146,45 @@ def environments(
         return log, h, prefactor
 
     return features
+
+
+def product_weights(charges: np.ndarray, degree: int) -> np.ndarray:
+    """Return signed layer weights for compact and diffuse correlation products.
+
+    The two active sectors include distances to every nucleus. Each
+    highest-charge site hosts a paired core. All six inter-sector pair
+    distances enter the products. A shorter expansion assigns the core
+    radial scale to the second active electron as well.
+
+    Raises:
+        ValueError: Nonpositive degree or invalid nuclear charges.
+    """
+    if degree < 1 or charges.ndim != 1 or not charges.size or not (charges > 0).all():
+        raise ValueError("Expected a positive degree and positive nuclear charges")
+    m = len(charges)
+    blocks = []
+    for site in np.flatnonzero(charges == charges.max()):
+        centers = np.eye(m)[site]
+        core = 0.92 * charges.max() * centers
+        valence = charges / charges.sum()
+        cols = np.r_[0 : 2 * m, 2 * m + site, 3 * m + site, 4 * m : 4 * m + 6]
+        for order, inner in ((degree, 1.1 * valence), (degree - 2, core)):
+            if order < 0:
+                continue
+            powers = np.array(
+                [
+                    np.bincount(index, minlength=len(cols))
+                    for k in range(order + 1)
+                    for index in combinations_with_replacement(range(len(cols)), k)
+                ]
+            )
+            block = np.zeros((8 * m + 6, len(powers)))
+            block[: 4 * m] = -np.concatenate((0.55 * valence, inner, core, core))[
+                :, None
+            ]
+            block[4 * m + cols] = powers.T
+            blocks.append(block)
+    return np.column_stack(blocks)
 
 
 def action(

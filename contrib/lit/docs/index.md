@@ -479,6 +479,38 @@ python "$d/radial_limit.py" --scale 2 --output /tmp/lit_shells/radial_limit_2.np
 bash "$d/reproduce_channels.sh" runs/shell_replay --shells
 ```
 
+### Checking bound peaks and oscillator strengths
+
+The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/bound.md`
+study fixes both the fitted response norm and dipole amplitude while
+reducing the equation residual below ionization. The comparison
+separates oscillator strengths of the earlier Hermitian model from
+local maxima in the measured response. It lists resolved and missing
+peaks against a partial Be line sum and two finite CI curves for LiH.
+
+```bash
+d=contrib/lit/examples/closed_shell/all_electron
+python "$d/audit_bound.py" --out /tmp/lit_bound
+python "$d/plot_bound.py" --source /tmp/lit_bound --output /tmp/lit_bound/bound.png
+```
+
+### Fitting the response with an optical constraint
+
+The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/balance.md`
+study expands a neural response with short-range correlation products
+and outgoing waves. Its shared directions follow the residual across
+frequencies. A separate complex solve at each frequency equates the
+changes in the response norm squared and the optical intensity.
+The study compares independent fits and unconstrained controls on
+fresh Be and LiH samples, including frequencies above ionization.
+
+```bash
+d=contrib/lit/examples/closed_shell/all_electron
+python "$d/audit_balance.py" --out /tmp/lit_balance
+python "$d/plot_drive.py" --study balance --output /tmp/lit_balance/balance.png
+bash "$d/reproduce_balance.sh" runs/balance_replay
+```
+
 ### Resolving ionic correlations in the continuum
 
 The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/tail.md`

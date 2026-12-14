@@ -1,5 +1,15 @@
 # Dipole spectra with a residual ion
 
+The [bound spectrum study](bound.md) compares the subthreshold peaks
+and full residuals for Be and axial LiH. It protects the fitted norm
+and dipole overlap as the wavefunction changes, checks which weak
+lines remain visible after broadening and records missing peaks.
+
+The [joint response study](balance.md) selects 49 real directions
+from compact neutral products and outgoing waves. It fits complex
+coefficients on a second sample and checks the full equation and
+two intensity estimates on fresh Be and LiH configurations.
+
 The [ionic correlation study](tail.md) fits the action of the ion left
 after electron removal and adds 64 shared directions in four rounds.
 It separates radial and ionic errors across the Be and LiH spectra.

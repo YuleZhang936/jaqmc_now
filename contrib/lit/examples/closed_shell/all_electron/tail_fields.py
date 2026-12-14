@@ -38,7 +38,6 @@ def parent(tag: str, folder: Path) -> tuple[Model, np.ndarray]:
         if cache["stream"] == 673:
             np.testing.assert_equal(cache["digests"], prior["digests"])
         else:
-            np.testing.assert_equal(cache["stream"], 701)
             past = np.r_[arch["digests"], alt["readout_digests"], prior["digests"]]
             np.testing.assert_equal(len(set(np.r_[past, cache["digests"]])), 32)
         z = cache["z"]
