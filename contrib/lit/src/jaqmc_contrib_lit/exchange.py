@@ -46,7 +46,11 @@ def initialize(charges: np.ndarray, seed: int, width: int) -> np.ndarray:
 
 
 def environments(
-    net: CoulombHamiltonian, axis: int, *, tangent: bool = True
+    net: CoulombHamiltonian,
+    axis: int,
+    *,
+    tangent: bool = True,
+    learn_slopes: bool = False,
 ) -> Callable[[jax.Array], tuple[jax.Array, jax.Array, jax.Array]]:
     r"""Return log factors, features and signed prefactors for ordered removals.
 
@@ -56,6 +60,8 @@ def environments(
     antisymmetry. Its negative is one for a single spectator pair.
     When enabled, tangent columns differentiate the hidden unit weights
     and the coefficients of the bounded distance terms in the envelope.
+    With ``learn_slopes`` these distance terms also enter the exponential,
+    allowing each unit to adjust its contact derivatives during training.
 
     Raises:
         ValueError: Unsupported spin population or dipole component.
@@ -108,16 +114,20 @@ def environments(
             sep = jnp.linalg.norm(y[:, 2:end, None] - y[:, None, end:], axis=-1)
             block = jnp.pad(jnp.exp(-sep), ((0, 0), (1, 0), (1, 0)), constant_values=1)
             prefactor = prefactor * (-jnp.linalg.det(block.at[:, 0, 0].set(0)))[:, None]
-        if tangent:
+        if tangent or learn_slopes:
             # Include the slopes of the bounded distances so that a
             # correction can repair a contact error of the parent state.
             slopes = jnp.column_stack(
                 ((mapping.T @ t[roles]).reshape(len(left), -1), p @ bins)
             )
-            layer = jnp.column_stack((jnp.ones(len(left)), h, slopes))
-            prefactor = (prefactor[:, None, :] * layer[:, :, None]).reshape(
-                len(left), -1
-            )
+            inputs = jnp.column_stack((h, slopes))
+            if learn_slopes:
+                h = inputs
+            if tangent:
+                layer = jnp.column_stack((jnp.ones(len(left)), inputs))
+                prefactor = (prefactor[:, None, :] * layer[:, :, None]).reshape(
+                    len(left), -1
+                )
         return log, h, prefactor
 
     return features

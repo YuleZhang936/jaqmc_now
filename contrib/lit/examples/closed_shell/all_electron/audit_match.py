@@ -178,10 +178,10 @@ def sum_rules(
     return rows, markers
 
 
-def peak_checks(tag: str, test: Archive) -> list[Row]:
+def peak_checks(tag: str, test: Archive, *, method: str = "refined") -> list[Row]:
     """Return peaks, delete-one support and nearby optical or stationary maxima."""
     z = test["z"]
-    chosen = METHODS.index("refined")
+    chosen = list(test["methods"]).index(method)
     data = (
         means(test["history"][:, 1, chosen])
         / means(test["mass"][:, 0, 1])[:, None, None]

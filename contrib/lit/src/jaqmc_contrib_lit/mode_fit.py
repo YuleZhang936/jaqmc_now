@@ -158,3 +158,55 @@ def transport_modes(
     return Ritz(
         initial.energy, initial.vectors - old + new @ transform, initial.dipoles
     )
+
+
+def couple_modes(
+    initial: Ritz,
+    candidates: np.ndarray,
+    frozen: np.ndarray,
+    grams: np.ndarray,
+    *,
+    penalty: float,
+) -> Ritz:
+    r"""Return a jointly rediagonalized spectrum after relaxing each Ritz field.
+
+    Project the common correction block off the input modes and frozen
+    columns in the measured overlap. Each mode minimizes the shifted
+    squared action plus a penalty on its displacement. The small Ritz
+    problem retains the original orthonormal metric and energies, adding
+    only paired changes. Both cross terms use the action on the original
+    fields by self-adjointness. Dipole increments use the measured first
+    column of the overlap. Inputs and outputs are real.
+
+    Raises:
+        ValueError: Invalid penalty, readout dimension or empty correction space.
+    """
+    if (
+        not np.isfinite(penalty)
+        or penalty <= 0
+        or initial.dipoles.shape[1] != 1
+        or not candidates.shape[1]
+    ):
+        raise ValueError("Expected a positive penalty, one source and candidate fields")
+    s, t, k = grams
+    u = initial.vectors
+    anchors = np.column_stack((frozen, u))
+    cross = anchors.T @ s
+    d = candidates - anchors @ linalg.solve(
+        cross @ anchors, cross @ candidates, assume_a="pos"
+    )
+    a, b, f = d.T @ grams @ d
+    e = initial.energy[:, None, None]
+    normal = f - e * (b + b.T) + (e**2 + penalty**2) * a
+    normal = (normal + normal.swapaxes(1, 2)) / 2
+    h = d.T @ t @ u
+    # The cross term involving overlap vanishes by construction.
+    rhs = initial.energy * (h + d.T @ t.T @ u) - d.T @ k @ u
+    y = np.linalg.solve(normal, rhs.T[..., None])[:, :, 0].T
+    mass = np.eye(len(e)) + y.T @ a @ y
+    mixed = y.T @ h
+    weak = np.diag(initial.energy) + mixed + mixed.T + y.T @ b @ y
+    energy, rotation = linalg.eigh((weak + weak.T) / 2, (mass + mass.T) / 2)
+    delta = d @ y
+    dipole = initial.dipoles + delta.T @ s[:, :1]
+    return Ritz(energy, (u + delta) @ rotation, rotation.T @ dipole)

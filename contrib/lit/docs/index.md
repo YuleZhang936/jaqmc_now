@@ -479,6 +479,25 @@ python "$d/radial_limit.py" --scale 2 --output /tmp/lit_shells/radial_limit_2.np
 bash "$d/reproduce_channels.sh" runs/shell_replay --shells
 ```
 
+### Training pair functions on the full equation residual
+
+The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/drive.md`
+study trains shared pair functions by eliminating complex coefficients
+inside the nonlinear optimization. It adds directions in three rounds
+and measures each expansion on independent samples. The Be and axial
+LiH comparisons separate changes to the pole spectrum from direct
+corrections to the response. A second coefficient fit tests sensitivity
+to the samples used for choosing the space. Both comparisons include
+the continuum and a spatial breakdown of the residual.
+
+```bash
+d=contrib/lit/examples/closed_shell/all_electron
+python "$d/audit_drive.py" --out /tmp/lit_drive
+python "$d/audit_drive.py" --readout --out /tmp/lit_drive
+python "$d/plot_drive.py" --output /tmp/lit_drive/drive.png
+bash "$d/reproduce_drive.sh" runs/drive_replay
+```
+
 ### Matching the outer electron to the ion
 
 The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/match.md`

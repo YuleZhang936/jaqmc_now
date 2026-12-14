@@ -1,5 +1,11 @@
 # Dipole spectra with a residual ion
 
+The [driven neural correction study](drive.md) learns signed pair
+functions from the complete complex equation residual. It measures
+each of three shared expansions on separate samples, tests whether
+updating the pole energies helps, and locates the remaining error
+in the bound and continuum regions of Be and LiH.
+
 The [outer electron matching study](match.md) refits short-range and
 ionic channels together. It compares independent continuum peaks,
 checks the response between frequencies, and measures the fraction
