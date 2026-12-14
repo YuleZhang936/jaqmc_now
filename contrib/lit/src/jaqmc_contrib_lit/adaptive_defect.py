@@ -250,3 +250,51 @@ def response_checks(
     overlap = (c[:, :end].conj() * v[:, lag:]).sum(0)
     predicted = (optical[lag:] - optical[:end].conj()) / (z[lag:] - z[:end].conj())
     return stationary, overlap, predicted
+
+
+def constrained_response(
+    defect: ReducedDefect,
+    z: np.ndarray,
+    columns: np.ndarray,
+    penalty: float,
+    overlaps: np.ndarray,
+) -> np.ndarray:
+    """Return the optimal correction orthogonal to several measured responses.
+
+    Each row of constraints holds the overlaps of the new directions with
+    a parent response on one integration pool. The complex correction is
+    orthogonal to the parent in each of these metrics. The first variation
+    of the measured norm vanishes on every pool. Dependent constraints are
+    removed by a relative singular value test on their small Schur matrix.
+
+    Args:
+        defect: Reduced equations on the pooled training data.
+        z: Complex shifts.
+        columns: Independent correction directions to retain.
+        penalty: Norm penalty in energy units.
+        overlaps: Arrays of shape (pools, directions, frequencies) containing
+            the sampled inner products of each direction with the response.
+
+    Raises:
+        ValueError: Invalid constraint or penalty.
+    """
+    if (
+        overlaps.ndim != 3
+        or overlaps.shape[1:] != defect.rhs.shape
+        or not len(overlaps)
+        or not np.isfinite(penalty)
+        or penalty <= 0
+    ):
+        raise ValueError("Expected aligned constraints and a positive penalty")
+    cross = overlaps[:, columns, :].transpose(2, 1, 0)
+    cross = cross / np.maximum(
+        linalg.norm(cross, axis=1, keepdims=True), np.finfo(float).tiny
+    )
+    system = defect.normal(z, columns, penalty)
+    rhs = np.concatenate((defect.rhs[columns].T[..., None], cross), axis=2)
+    solutions = np.linalg.solve(system, rhs)
+    free, d = solutions[:, :, :1], solutions[:, :, 1:]
+    left = cross.conj().swapaxes(1, 2)
+    gram = left @ d
+    multipliers = np.linalg.pinv(gram, rcond=1e-11, hermitian=True) @ (left @ free)
+    return (free - d @ multipliers)[:, :, 0].T

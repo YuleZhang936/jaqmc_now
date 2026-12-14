@@ -11,6 +11,18 @@ import jax.numpy as jnp
 from jaqmc_contrib_lit.network import CoulombHamiltonian
 
 
+def removal_potential(
+    ion: CoulombHamiltonian, x: jax.Array, rest: jax.Array, zero: float
+) -> jax.Array:
+    """Return potential and energy shift differences for every removed electron."""
+    return (
+        ion.shift
+        - zero
+        - (ion.charges / jnp.linalg.norm(x[:, None] - ion.atoms, axis=-1)).sum(1)
+        + (1 / jnp.linalg.norm(x[:, None] - rest, axis=-1)).sum(1)
+    )
+
+
 def spectator_action(
     ion: CoulombHamiltonian,
     readout: Callable[[jax.Array], jax.Array],
@@ -28,12 +40,7 @@ def spectator_action(
     """
     rest = x[rows]
     value, action = jax.vmap(lambda y: ion.action(readout, y))(rest)
-    potential = (
-        ion.shift
-        - zero
-        - (ion.charges / jnp.linalg.norm(x[:, None] - ion.atoms, axis=-1)).sum(1)
-        + (1 / jnp.linalg.norm(x[:, None] - rest, axis=-1)).sum(1)
-    )
+    potential = removal_potential(ion, x, rest, zero)
     return value * signs[:, None], (action + potential[:, None] * value) * signs[
         :, None
     ]

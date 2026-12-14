@@ -479,6 +479,23 @@ python "$d/radial_limit.py" --scale 2 --output /tmp/lit_shells/radial_limit_2.np
 bash "$d/reproduce_channels.sh" runs/shell_replay --shells
 ```
 
+### Training the ion for the continuum response
+
+The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/scatter.md`
+study trains the residual ion by differentiating a constrained linear
+solve. Three successive expansions fit the driven neutral response.
+Two seeds for Be and axial LiH test the complete equation, its
+exterior contribution, and agreement among three estimates of the
+intensity above ionization. The first two commands replay the
+archived results. The last regenerates the fields and measurements.
+
+```bash
+d=contrib/lit/examples/closed_shell/all_electron
+python "$d/audit_scatter.py" --out /tmp/lit_scatter
+python "$d/plot_resonant.py" --scatter --output /tmp/lit_scatter/scatter.png
+bash "$d/reproduce_scatter.sh" runs/scatter_replay
+```
+
 ### Refining resonances and testing the full response
 
 The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/resonant.md`

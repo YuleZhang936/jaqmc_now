@@ -17,6 +17,15 @@ from jaqmc_contrib_lit.network import CoulombHamiltonian
 from jaqmc_contrib_lit.sampling import batched
 
 
+def removal_order(pairs: int) -> tuple[jax.Array, jax.Array]:
+    """Return spectator indices with the majority spin first and exchange signs."""
+    a, b = np.arange(pairs), np.arange(pairs, 2 * pairs)
+    rows = jnp.asarray(
+        [np.r_[b, a[a != i]] for i in a] + [np.r_[a, b[b != i]] for i in b]
+    )
+    return rows, jnp.asarray(np.tile((-1) ** a, 2))
+
+
 class IonicChannels:
     """One outgoing electron and a common ion in a closed-shell parent."""
 
@@ -58,11 +67,7 @@ class IonicChannels:
         elif opt.ion_checkpoint:
             raise ValueError("The zero- or one-electron ion needs no checkpoint")
         if parent.ne > 1:
-            a, b = np.arange(up), np.arange(up, up + down)
-            self.rows = jnp.asarray(
-                [np.r_[b, a[a != i]] for i in a] + [np.r_[a, b[b != i]] for i in b]
-            )
-            self.signs = jnp.asarray(np.tile((-1) ** a, 2))
+            self.rows, self.signs = removal_order(up)
 
     def fit(
         self,

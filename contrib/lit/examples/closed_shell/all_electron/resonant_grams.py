@@ -80,6 +80,33 @@ class Fields:
             [jax.Array, jax.Array, jax.Array], tuple[jax.Array, jax.Array]
         ] = compact
 
+    def coordinates(
+        self, source: Path, stream: int, i: int, *, paired: bool
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Return the archived sample with the original integration weights."""
+        with np.load(source / f"{i}.npz") as group:
+            coordinates = group["x"]
+            count = len(group["angular"])
+            np.testing.assert_equal(group["seed"], self.seed)
+        rng = np.random.default_rng(
+            np.random.SeedSequence(self.seed, spawn_key=(stream, i))
+        )
+        x, logq = molecular_sobol(
+            self.net,
+            rng,
+            count,
+            branches=self.branches,
+            paired=True,
+            contacts=True,
+            spectator_mix=0.5 / max(self.net.ne - 2, 1),
+        )
+        # Sampling and integration libraries can differ by a few ulps.
+        np.testing.assert_allclose(x, coordinates[:count], rtol=1e-12, atol=1e-12)
+        weights = np.exp(-0.5 * logq) / np.sqrt(count)
+        if paired:
+            return coordinates, np.tile(weights, 2)
+        return coordinates[:count], weights
+
     def rows(
         self,
         source: Path,
@@ -95,29 +122,8 @@ class Fields:
         Training uses the original member of each pair. When a reduced
         projection is supplied for validation, evaluate both members.
         """
+        x, weights = self.coordinates(source, stream, i, paired=directions is not None)
         r, q, b, v, w, angular = load(source, cache, stream, i, digest)
-        rng = np.random.default_rng(
-            np.random.SeedSequence(self.seed, spawn_key=(stream, i))
-        )
-        x, logq = molecular_sobol(
-            self.net,
-            rng,
-            len(angular),
-            branches=self.branches,
-            paired=True,
-            contacts=True,
-            spectator_mix=0.5 / max(self.net.ne - 2, 1),
-        )
-        # CPU math libraries on the sampling and integration nodes can
-        # differ by a few ulps. Always evaluate at the archived coordinates.
-        with np.load(source / f"{i}.npz") as group:
-            coordinates = group["x"]
-        np.testing.assert_allclose(x, coordinates[: len(x)], rtol=1e-12, atol=1e-12)
-        x = coordinates[: len(x)]
-        weights = np.exp(-0.5 * logq) / np.sqrt(len(x))
-        if directions is not None:
-            weights = np.tile(weights, 2)
-            x = coordinates
         blocks = []
         for j in range(0, len(x), 1024):
             sl = slice(j, j + 1024)

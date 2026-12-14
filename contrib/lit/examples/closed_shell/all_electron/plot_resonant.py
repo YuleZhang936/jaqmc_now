@@ -15,8 +15,10 @@ from audit_partition import partial
 from matplotlib.lines import Line2D
 
 
-def plot(source: Path, output: Path) -> None:
+def plot(source: Path, output: Path, *, scatter: bool = False) -> None:
     """Show the full band, continuum and effect of the selected shape changes."""
+    stage = "scatter" if scatter else "resonant"
+    observable = "history" if scatter else "metrics"
     fig, axes = plt.subplots(
         4,
         2,
@@ -30,18 +32,18 @@ def plot(source: Path, output: Path) -> None:
         full.set_title(title, fontsize=15, fontweight="bold", loc="left")
         for i, tag in enumerate(TAGS[2 * j : 2 * j + 2]):
             with (
-                np.load(source / f"{tag}_resonant_test.npz") as d,
+                np.load(source / f"{tag}_{stage}_test.npz") as d,
                 np.load(DATA / f"{tag}.npz") as parent,
             ):
-                data = d["metrics"][:, 1][:, [0, int(d["choice"])]]
-                ground = d["mass"][:, 0, 1].mean()
+                data = d[observable][:, 1][:, [0, int(d["choice"])]]
+                ground = means(d["mass"][:, 0, 1])
                 mass = d["mass"][:, 1, 0].mean()
                 z = d["z"]
                 threshold = float(parent["ion_threshold"])
                 label = f"Seed {int(d['seed'])}"
             x = z.real
             above = x >= threshold
-            norm = means(data[:, :, 0]) / ground
+            norm = means(data[:, :, 0]) / ground[:, None, None]
             sq = means(data[:, :, 1])
             residual = np.sqrt(sq[0] / mass)
             gain = 100 * (1 - sq[:, 1] / sq[:, 0])
@@ -109,5 +111,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=DATA)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--scatter", action="store_true", help="Plot the subsequent open ion study"
+    )
     args = parser.parse_args()
-    plot(args.source, args.output)
+    plot(args.source, args.output, scatter=args.scatter)

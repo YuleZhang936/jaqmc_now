@@ -136,6 +136,15 @@ def action(
     contributes the squared log gradient. The prefactor contributes both
     its kinetic term and the mixed derivative.
     """
+    jet = spatial_inputs(features, x)
+    return apply_units(jet, net.potential(x), weights)
+
+
+def spatial_inputs(
+    features: Callable[[jax.Array], tuple[jax.Array, jax.Array, jax.Array]],
+    x: jax.Array,
+) -> jax.Array:
+    """Return log, input and prefactor values, kinetic terms and gradients."""
     eye = jnp.eye(x.size, dtype=x.dtype).reshape(x.size, *x.shape)
 
     def inputs(y: jax.Array) -> jax.Array:
@@ -147,11 +156,19 @@ def action(
 
     value = inputs(x)
     g, second = jax.vmap(derivatives)(eye)
-    jet = jnp.concatenate((value[None], -0.5 * second.sum(0, keepdims=True), g), axis=0)
+    return jnp.concatenate(
+        (value[None], -0.5 * second.sum(0, keepdims=True), g), axis=0
+    )
+
+
+def apply_units(
+    jet: jax.Array, potential: jax.Array, weights: jax.Array
+) -> tuple[jax.Array, jax.Array]:
+    """Return exponential units and Hamiltonian images from cached inputs."""
     h = jet[:, :, 1 : len(weights) + 1] @ weights + jet[:, :, :1]
     a = jet[:, :, len(weights) + 1 :]
     exp = jnp.exp(h[0])
-    kinetic = net.potential(x) + h[1] - 0.5 * (h[2:] ** 2).sum(0)
+    kinetic = potential + h[1] - 0.5 * (h[2:] ** 2).sum(0)
     u = a[0].T @ exp
     w = (
         a[0].T @ (exp * kinetic)

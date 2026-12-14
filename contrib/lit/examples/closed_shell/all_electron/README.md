@@ -1,5 +1,10 @@
 # Dipole spectra with a residual ion
 
+The [continuum study](scatter.md) trains the ion left behind after
+electron removal. For Be and LiH it measures the reduction in the
+full equation residual across three expansions, checks the result
+on independent angular pairs, and compares three intensity estimates.
+
 The [resonant correction study](resonant.md) refines signed many-electron
 wavefunctions while preserving fitted source overlaps. It compares eight
 models on fresh Be and LiH samples, replays the nested shared solves

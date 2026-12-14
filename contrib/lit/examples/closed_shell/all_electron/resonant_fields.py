@@ -14,12 +14,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tag")
     parser.add_argument("--input", type=Path, required=True)
+    parser.add_argument("--stream", type=int, default=541)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     with jax.enable_x64():
         cache_pairs(
             args.tag,
             DATA / f"{args.tag}_ion_modes.npz",
-            [(541, args.input)],
+            [(args.stream, args.input)],
             args.output,
         )
