@@ -148,6 +148,19 @@ def compress(data: Model, z: np.ndarray) -> Model:
     )
 
 
+def correction_system(
+    fit: np.ndarray, initial: np.ndarray, directions: np.ndarray, z: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the reduced Grams and negative residual gradients at each shift."""
+    target = initial * z
+    target[0] += 1
+    s, h, k = fit
+    rhs = z.conj() * (directions.T @ h @ initial - directions.T @ s @ target) - (
+        directions.T @ k @ initial - directions.T @ h.T @ target
+    )
+    return directions.T @ fit @ directions, rhs
+
+
 def replay(data: Model) -> tuple[np.ndarray, np.ndarray]:
     """Return the matched and refined complex amplitudes using the archived systems."""
     model, _, u, a = parent(str(data["tag"]))
@@ -212,16 +225,10 @@ def solve(tag: str, folder: Path, profile: Path, output: Path, cache: Path) -> N
     np.testing.assert_allclose(fit[0, :2] @ directions, 0, atol=1e-7)
     np.testing.assert_allclose(q.T @ fit[0] @ directions, 0, atol=1e-6)
     solutions.append(matched + directions @ last.amplitudes)
-    # Form the small normal equations by contracting the initial field once.
-    t = matched * z
-    t[0] += 1
-    s, h, k = fit
-    rhs = z.conj() * (directions.T @ h @ matched - directions.T @ s @ t) - (
-        directions.T @ k @ matched - directions.T @ h.T @ t
-    )
+    grams, rhs = correction_system(fit, matched, directions, z)
     model.update(
         directions=directions,
-        grams=directions.T @ fit @ directions,
+        grams=grams,
         rhs=rhs,
         baseline=measure(fit, matched, z)[1],
         pivots=np.concatenate([step.indices for step in steps]),
@@ -229,7 +236,7 @@ def solve(tag: str, folder: Path, profile: Path, output: Path, cache: Path) -> N
     )
     for actual, expected in zip(replay(model), solutions[-2:], strict=True):
         error = actual - expected
-        err_sq = (error.conj() * (s @ error)).sum(0).real
+        err_sq = (error.conj() * (fit[0] @ error)).sum(0).real
         np.testing.assert_(np.max(np.abs(err_sq)) < 1e-8)
     cache.mkdir(parents=True, exist_ok=True)
     for name, sol in zip(METHODS[1:-2], solutions[1:-2], strict=True):

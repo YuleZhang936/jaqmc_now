@@ -486,11 +486,14 @@ study combines a direct radial integral with the sampled many-electron
 Hamiltonian. It measures both the continuum and the complete equation
 on independent configurations. Comparisons cover the two-seed peak
 positions and heights, the resolvent identity between shifts, and the
-total oscillator strength in the fitted Hermitian model.
+total oscillator strength in the fitted Hermitian model. The source
+comparison tests whether recovering the missing oscillator strength
+also improves the measured equation residual.
 
 ```bash
 d=contrib/lit/examples/closed_shell/all_electron
 python "$d/audit_match.py" --out /tmp/lit_match
+python "$d/audit_complement.py" --out /tmp/lit_match
 python "$d/plot_match.py" --output /tmp/lit_match/match.png
 bash "$d/reproduce_match.sh" runs/match_replay
 ```

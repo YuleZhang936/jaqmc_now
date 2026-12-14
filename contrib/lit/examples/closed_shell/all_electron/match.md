@@ -305,21 +305,87 @@ Hermitian model before residual refinement.
 The energy weighting reveals a large deficit despite the high fraction
 of source mass. Missing strength can reside outside the plotted
 frequency interval. This comparison alone cannot assign it to a
-specific energy or bound the plotted height errors. A next test should
-expand the high-energy space using the unresolved dipole source,
-measure the resulting change in both moments and check whether the
-new channels feed back into the low-energy peaks.
+specific energy or bound the plotted height errors.
+
+### Can restoring the missing strength fix the spectrum?
+
+The [source calculation](source_complement.py) tests the missing
+component directly. In the original sampled metric let $P$ project
+onto the ground, the two fixed modes and $Q$. Set $g=(1-P)\Phi$.
+The previous 24 directions are orthogonal to both the source and this
+low space. Compute
+
+$$
+ m=\langle g,g\rangle,\quad e=\langle g,Ag\rangle/m,\quad
+ \sigma^2=\|Ag\|^2/m-e^2.
+$$
+
+The [measurement](check_complement.py) repeats all 5,204 shifts and
+both angular estimators on stream 631. These configurations are
+independent of the linear fits. The preceding results on this stream
+motivated the comparison, so this is an exploratory follow-up.
+All alternatives retain the two calculated low poles.
+
+* **Pole** adds $g/(e-z)$ to the refined response without refitting.
+  The extra pole has oscillator strength $2em$. The sum in the
+  [moment comparison](complement_moments.csv) adds it to the finite
+  Hermitian pole list. This diagnostic neglects coupling and the
+  frequency-dependent residual corrections. No sum rule enters the fit.
+* **Source** adds $g$ to the 24 real directions and refits all
+  25 complex coefficients with the same penalty as before. The new
+  direction can change overlap with the source.
+* **Inverse** instead adds the direction in the remaining screened
+  basis $W$ with maximum source overlap per unit regularized action
+  at the full grid midpoint $c$. For the original sampled matrices,
+
+$$
+ G_c=K-c(T+T^T)+(c^2+0.5^2)S,\qquad
+ b\propto W(W^T G_c W)^{-1}W^T S e_0 ,
+$$
+
+  where $e_0$ selects the source column. Since $D^T S e_0=0$ and
+  $D$ belongs to the span of $W$, $D^T G_c b=0$. This restores the
+  direction excluded by the source constraint in the midpoint metric.
+  It keeps the other 24 directions fixed and refits all coefficients.
+
+| Paired diagnostic | Be | LiH |
+| --- | ---: | ---: |
+| Measured $e$ (Ha) | 4.65 / 4.76 | 3.02 / 2.96 |
+| Measured $\sigma$ (Ha) | 4.18 / 4.20 | 2.43 / 2.39 |
+| Strength of finite poles plus one effective pole | 4.003 / 3.955 | 3.991 / 3.979 |
+| Pole, continuum $\rho^2$ reduction | −16.71% / −19.12% | −6.14% / −6.36% |
+| Source, continuum $\rho^2$ reduction | 1.30% / 1.98% | 2.41% / 2.55% |
+| Inverse, continuum $\rho^2$ reduction | 5.98 ± 0.74% / 7.40 ± 0.34% | 4.31 ± 0.32% / 4.90 ± 0.25% |
+| Inverse, full grid $\rho^2$ reduction | 8.39% / 10.09% | 14.65% / 14.81% |
+| Inverse, continuum L² change | 0.0044% / 0.0055% | 0.0085% / 0.0063% |
+
+The [audit](audit_complement.py) reconstructs each correction and
+computes [paired differences](complement_bands.csv) relative to
+**refined** on the same samples. Reductions use angular projection and the same
+pointwise averaging as above. Inverse improves the measured squared
+defect at all 1,692 above-threshold points across systems and seeds,
+also confirmed without angular projection. Pole improves none,
+despite nearly recovering the total strength. The large measured
+energy spread of $g$ explains why a single sharp pole is a poor
+description of this component. None of the three variants moves
+the continuum maximum on either grid. The first-peak residual and
+the two-shift discrepancy barely change. Restoring one source
+direction is insufficient to establish an accurate continuum or a
+resolved high-energy spectrum. A useful next test would couple the
+residual near the measured peaks back into the low-action space
+and check both intensities and residuals on new draws.
 
 ## Reproduction and cost
 
 From the repository root with the LIT environment active, the first
-two commands replay the [archives](results) and figure. Matplotlib
+three commands replay the [archives](results) and figure. Matplotlib
 is needed for plotting. The last command regenerates the fields and
 measurements using the upstream neural checkpoints and readouts.
 
 ```bash
 d=contrib/lit/examples/closed_shell/all_electron
 python "$d/audit_match.py" --out /tmp/lit_match
+python "$d/audit_complement.py" --out /tmp/lit_match
 python "$d/plot_match.py" --output /tmp/lit_match/match.png
 bash "$d/reproduce_match.sh" runs/match_replay
 ```
@@ -336,6 +402,21 @@ energy-weighted pole coefficient norm. The primary validation uses
 this reconstruction. The three intermediate comparison models are
 regenerated from the development Grams.
 
+The eight additional source comparison archives contain the two
+directions, reduced systems and paired observables. The follow-up
+uses the archived matched model as a common control. After the
+default replay above, its measurements can be regenerated with
+
+```bash
+out=runs/match_replay
+for tag in be be_repeat lih_polar lih_polar_repeat; do
+    fit="$out/${tag}_complement.npz"
+    python "$d/source_complement.py" "$tag" --input "$out/previous/grams/$tag" --output "$fit"
+    python "$d/check_complement.py" "$tag" --input "$out" --fit "$fit" --output "$out/${tag}_complement_test.npz"
+done
+python "$d/audit_complement.py" --source "$out" --out "$out"
+```
+
 For both systems and seeds, direct evaluation of the parent on the
 first group of stream 571 reproduced the previous squared norms and
 residuals to relative error below $4\times10^{-13}$ at every 23rd
@@ -351,7 +432,9 @@ development caches. Per seed the ion calculation took 1.1 to 1.3 s
 on CPU and the fit including alternatives took 6.7 to 78.5 s. Three
 sequential single-A100 jobs took 9 min 55 s for fresh pairs, 3 min
 37 s for fields and 3 min 4 s for validation across all four runs.
-The dense screens scale cubically with the number of columns.
+The four source follow-ups used another 2 min 56 s on one A100.
+Their CPU fits took 6.8 to 29.9 s each. The dense screens scale
+cubically with the number of columns.
 After the eigensolve, the pole denominators require work linear in
 the rank per shift. The residual solve is cubic in the correction
 width per shift. Fixed-accuracy scaling with electron count, multiple
