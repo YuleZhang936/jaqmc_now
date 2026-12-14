@@ -1,5 +1,11 @@
 # Dipole spectra with a residual ion
 
+The [ionic correlation study](tail.md) fits the action of the ion left
+after electron removal and adds 64 shared directions in four rounds.
+It separates radial and ionic errors across the Be and LiH spectra.
+A further comparison tests how unrestricted fits change the agreement
+between the norm and optical estimates of intensity.
+
 The [driven neural correction study](drive.md) learns signed pair
 functions from the complete complex equation residual. It measures
 each of three shared expansions on separate samples, tests whether

@@ -15,8 +15,11 @@ from audit_partition import partial
 from matplotlib.lines import Line2D
 
 
-def plot(source: Path, output: Path) -> None:
-    """Compare full curves, continuum, equation residual and training control."""
+def plot(source: Path, output: Path, *, study: str = "drive") -> None:
+    """Compare the spectra, full residuals and controls for a shared expansion."""
+    control, alternative, proposed = (
+        (1, "Radial", "Ion change") if study == "tail" else (-2, "Untrained", "Trained")
+    )
     fig, axes = plt.subplots(
         4, 2, figsize=(12, 10.5), height_ratios=(1.12, 1, 1, 1), layout="constrained"
     )
@@ -27,8 +30,8 @@ def plot(source: Path, output: Path) -> None:
             TAGS[2 * j : 2 * j + 2], ("#006671", "#bc481e"), strict=True
         ):
             with (
-                np.load(source / f"{tag}_drive_test.npz") as test,
-                np.load(source / f"{tag}_drive.npz") as model,
+                np.load(source / f"{tag}_{study}_test.npz") as test,
+                np.load(source / f"{tag}_{study}.npz") as model,
             ):
                 z = test["z"]
                 x = z.real
@@ -46,7 +49,7 @@ def plot(source: Path, output: Path) -> None:
             outer.fill_between(x[high], a - err, a + err, color=color, lw=0, alpha=0.18)
             rho.semilogy(x, r[0], color=color, lw=1.2, ls=":")
             rho.semilogy(x, r[-1], color=color, lw=1.55)
-            for k, style in ((-2, ":"), (-1, "-")):
+            for k, style in ((control, ":"), (-1, "-")):
                 p = 100 * (1 - sq[:, k] / sq[:, 0])
                 gain.plot(x, p[0], ls=style, color=color, lw=1.45)
                 if k == -1:
@@ -76,11 +79,11 @@ def plot(source: Path, output: Path) -> None:
             ax.grid(axis="y", alpha=0.6, lw=0.7, color="#bcc6c8")
             ax.tick_params(labelsize=9)
         full.legend(fontsize=9, frameon=False, loc="upper right")
-        for ax, prior in ((rho, "Parent"), (gain, "Untrained")):
+        for ax, prior in ((rho, "Parent"), (gain, alternative)):
             ax.legend(
                 handles=[
                     Line2D([], [], color="#37454c", ls=style, label=name)
-                    for style, name in ((":", prior), ("-", "Trained"))
+                    for style, name in ((":", prior), ("-", proposed))
                 ],
                 frameon=True,
                 edgecolor="none",
@@ -101,6 +104,7 @@ def plot(source: Path, output: Path) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=DATA)
+    parser.add_argument("--study", choices=("drive", "tail"), default="drive")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    plot(args.source, args.output)
+    plot(args.source, args.output, study=args.study)

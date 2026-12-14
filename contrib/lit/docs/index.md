@@ -479,6 +479,22 @@ python "$d/radial_limit.py" --scale 2 --output /tmp/lit_shells/radial_limit_2.np
 bash "$d/reproduce_channels.sh" runs/shell_replay --shells
 ```
 
+### Resolving ionic correlations in the continuum
+
+The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/tail.md`
+study adds short-range distance products to the learned ion. Four
+rounds of residual minimization compare ionic and radial corrections
+on new angular pairs for Be and axial LiH. The archive includes the
+complete grid and a separate check of how the norm and optical
+estimates change when all screened coefficients can vary freely.
+
+```bash
+d=contrib/lit/examples/closed_shell/all_electron
+python "$d/audit_tail.py" --out /tmp/lit_tail
+python "$d/plot_drive.py" --study tail --output /tmp/lit_tail/tail.png
+bash "$d/reproduce_tail.sh" runs/tail_replay
+```
+
 ### Training pair functions on the full equation residual
 
 The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/drive.md`

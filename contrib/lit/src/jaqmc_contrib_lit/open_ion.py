@@ -45,8 +45,13 @@ def initialize(charges: np.ndarray, seed: int, width: int) -> np.ndarray:
 
 def environments(
     net: CoulombHamiltonian,
+    *,
+    products: bool = False,
 ) -> Callable[[jax.Array], tuple[jax.Array, jax.Array, jax.Array]]:
     """Return common Coulomb factors, radial inputs and signed tangent factors.
+
+    Product units instead use raw decay coordinates, log bounded
+    distances and the same spectator determinant without tangent factors.
 
     Raises:
         ValueError: Expected one unpaired majority electron and a nonempty core.
@@ -84,6 +89,12 @@ def environments(
                 jnp.exp(-distance), ((0, 0), (1, 0), (1, 0)), constant_values=1
             )
             prefactor = prefactor * (-jnp.linalg.det(block.at[:, 0, 0].set(0)))
+        if products:
+            radius = (sectors.T @ r[rows]).reshape(up, -1)
+            compact = (sectors.T @ (r / (1 + 0.7 * r))[rows]).reshape(up, -1)
+            pair = (d / (1 + 0.7 * d)) @ bins
+            inputs = jnp.column_stack((radius, jnp.log(compact), jnp.log(pair)))
+            return jnp.zeros_like(log), inputs, prefactor[:, None]
         return log, h, prefactor[:, None] * layer
 
     return features
