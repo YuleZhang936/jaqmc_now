@@ -1,5 +1,10 @@
 # Dipole spectra with a residual ion
 
+The [adaptive channel study](partition.md) allocates new directions
+to radial and ionic channels by their reduction of the driven
+equation residual on separate samples. It checks the complete Be
+and axial LiH curves, including their consistency across frequencies.
+
 The [mode and outgoing channel study](modes.md) trains corrections to
 signed neural wavefunctions and separately reduces the residual ion's
 energy spread. It tests both changes together across the full Be and

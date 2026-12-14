@@ -479,6 +479,23 @@ python "$d/radial_limit.py" --scale 2 --output /tmp/lit_shells/radial_limit_2.np
 bash "$d/reproduce_channels.sh" runs/shell_replay --shells
 ```
 
+### Choosing a shared space from the full equation residual
+
+The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/partition.md`
+study compares changes in the outgoing electron and in the scalar
+and polar response of the remaining ion. Four fitting groups determine
+the complex coefficients, four separate groups choose radial and ionic
+channels, and eight fresh groups test all frequencies. The report gives
+the measured changes, the spectrum above ionization, and independent
+checks between shifts separated by one Lorentz width.
+
+```bash
+d=contrib/lit/examples/closed_shell/all_electron
+python "$d/audit_partition.py" --out /tmp/lit_partition
+python "$d/plot_partition.py" --output /tmp/lit_partition/partition.png
+bash "$d/reproduce_partition.sh" runs/partition_replay
+```
+
 ### Neural mode refinement and outgoing corrections
 
 The {ghsrc}`contrib/lit/examples/closed_shell/all_electron/modes.md`

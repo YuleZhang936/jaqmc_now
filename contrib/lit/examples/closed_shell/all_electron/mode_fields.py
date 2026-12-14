@@ -22,7 +22,14 @@ from symmetry import solution
 
 
 def cache(
-    tag: str, checkpoint: Path, span: Path, output: Path, *, pairs: bool = False
+    tag: str,
+    checkpoint: Path,
+    span: Path,
+    output: Path,
+    *,
+    pairs: bool = False,
+    pair_stream: int = 467,
+    count: int = 32768,
 ) -> None:
     """Evaluate frozen signed columns on independent fitting and test scrambles."""
     start = perf_counter()
@@ -44,9 +51,8 @@ def cache(
 
     batch = jax.jit(jax.vmap(lambda x: action_with_gradients(net, compact, x, 4)))
     output.mkdir(parents=True, exist_ok=True)
-    count = 32768
     for i in range(8 if pairs else 12):
-        stream = 467 if pairs else (443 if i < 4 else 449)
+        stream = pair_stream if pairs else (443 if i < 4 else 449)
         rng = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(stream, i)))
         x, logq = molecular_sobol(
             net,
@@ -60,7 +66,7 @@ def cache(
         angular = np.ones(count)
         if pairs:
             rotation = np.random.default_rng(
-                np.random.SeedSequence(seed, spawn_key=(469, i))
+                np.random.SeedSequence(seed, spawn_key=(pair_stream + 2, i))
             )
             y, angular = dipole_image(x, np.asarray(net.atoms), net.spins, rotation)
             x = np.vstack((x, y))
@@ -114,6 +120,16 @@ if __name__ == "__main__":
     parser.add_argument("--span", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--pairs", action="store_true")
+    parser.add_argument("--pair-stream", type=int, default=467)
+    parser.add_argument("--count", type=int, default=32768)
     args = parser.parse_args()
     with jax.enable_x64():
-        cache(args.tag, args.checkpoint, args.span, args.output, pairs=args.pairs)
+        cache(
+            args.tag,
+            args.checkpoint,
+            args.span,
+            args.output,
+            pairs=args.pairs,
+            pair_stream=args.pair_stream,
+            count=args.count,
+        )
