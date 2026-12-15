@@ -13,16 +13,7 @@ uv sync --package jaqmc-contrib-lit
 source .venv/bin/activate
 ~~~
 
-After installation, `jaqmc --help` lists the `lit` command group, and
-`jaqmc lit --help` includes:
-
-~~~text
-run       Compute a molecular electric-dipole LIT spectrum.
-invert    Fit saved raw LIT archives on the CPU.
-~~~
-
-Without `jaqmc-contrib-lit`, these commands are absent and the rest of JaQMC
-remains usable.
+After installation, `jaqmc lit run --help` describes the spectrum command.
 
 ## Run a spectrum
 
@@ -46,14 +37,14 @@ like:
 
 ~~~yaml
 lit:
-  eta: 0.003
-  axes: x
+  eta: 0.01
+  axes: z
   output_filename: lit_spectrum.npz
 
   omega:
     minimum: 0.750
-    maximum: 0.900
-    points: 601
+    maximum: 1.500
+    points: 751
 
   ground:
     checkpoint_path: ./runs/ground
@@ -110,21 +101,39 @@ lit:
     orbitals_spin_split: true
 ~~~
 
-Use omega.values for an explicit strictly increasing grid instead of the
-minimum/maximum/points grid.
+An explicit, strictly increasing `lit.omega.values` sequence takes precedence
+over the uniform grid. The He input in {ghsrc}`contrib/lit/examples/he`
+covers both bound states and the ionization continuum. Its 751 points
+include both endpoints, with $\Delta\omega=0.001$ Ha and $\eta=0.01$ Ha.
 
-The complete He input example is in `contrib/lit/examples/he`. It includes the
-ground-state, LIT, and inversion configurations plus executable calculation and
-postprocessing scripts. Raw spectra, logs, fits, tables, reports, figures,
-checkpoints, and source pools are generated under `runs/he_lit` and are not
-included in the package source.
+## Live spectrum
 
-## Output and execution model
+Each completed axis and frequency adds one row to `lit_spectrum.csv` and
+refreshes `lit_spectrum.png` in the LIT output directory. Both filenames
+follow the stem of `lit.output_filename`. The CSV records the axis, energy and
+width in Ha, signed LIT, broadened response $S=\eta L/\pi$, standard error
+of the signed LIT, fidelity, reweighting ESS fraction and selected iteration.
+The error column is empty with only one evaluation block.
 
-lit_spectrum.npz contains the frequency grid, the signed LIT, the finite-width
-broadened diagnostic, held-out fidelity and reverse-KL values,
-importance-sampling diagnostics, error monitors, continuation records, and
-matched jackknife pseudo-values.
+The figure shows $S$ for the completed points on each axis. The log reports
+the current values and the largest sampled response so far on the current
+axis. This maximum depends on the grid and broadening. It can occur at the
+edge of a partial scan.
+
+The final `lit_spectrum.npz` includes the raw arrays, held-out fidelity,
+reverse KL, importance-sampling diagnostics, error monitors, continuation
+records and matched jackknife statistics when multiple blocks are available.
+The CSV and PNG contain observations only. Resuming from a continuation
+checkpoint restores the bridge to the first reported frequency and starts
+the reported grid from its first point.
+
+## Execution model
+
+The He example optimizes at the warm-start frequency for 1,500 updates.
+Adaptive continuation then approaches the first grid point, 0.750 Ha.
+The default minimum step is the smaller of
+`lit.continuation.step_fraction * lit.eta` and the smallest grid spacing,
+which gives 0.001 Ha for He. Only the reported grid appears in the live files.
 
 The reported frequency scan is serial because each response state initializes
 the next frequency. parallel.mode: local_devices only shards the walkers for
@@ -142,41 +151,3 @@ The current source-sector policy is deliberately narrow:
 The response ansatz is independent of the ground-state ansatz. LIT-specific
 source pools, continuation checkpoints, and corrupt-checkpoint fallback live
 inside jaqmc-contrib-lit; they do not alter JaQMC's standard checkpoint format.
-
-## Fit saved LIT data
-
-The GPU workflow stops after writing the raw archive. Line count, starting
-positions, bounds, and background order are explicit postprocessing
-hypotheses. For example:
-
-~~~yaml
-inversion:
-  input_paths: [runs/lit/lit_spectrum.npz]
-  output_path: runs/lit/line_fit_k1_b0.npz
-  pole_count: 1
-  background_order: 0
-  require_determined: true
-~~~
-
-~~~bash
-jaqmc lit invert --yml invert.yml
-~~~
-
-The fitted model is
-
-$$
-\mathcal L_a(\omega,\eta)
-=\sum_n\frac{I_{an}}{(\omega_n-\omega)^2+\eta^2}
-+\sum_{j=0}^{m}b_{aj}x(\omega)^j.
-$$
-
-Line centers are shared across response axes; transition strengths and
-background coefficients are axis-specific. The fit accepts one fixed
-broadening width. For all three Cartesian axes, the output also reports
-
-$$
-f_{0n}=\frac{2}{3}\omega_n(I_{xn}+I_{yn}+I_{zn}).
-$$
-
-The output path must differ from every raw input path, so postprocessing cannot
-overwrite the expensive LIT result.

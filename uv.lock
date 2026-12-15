@@ -1205,10 +1205,6 @@ source = { editable = "contrib/lit" }
 dependencies = [
     { name = "click" },
     { name = "jaqmc" },
-]
-
-[package.optional-dependencies]
-reproduction = [
     { name = "matplotlib" },
 ]
 
@@ -1222,9 +1218,8 @@ test = [
 requires-dist = [
     { name = "click", specifier = ">=8.3.1" },
     { name = "jaqmc", editable = "." },
-    { name = "matplotlib", marker = "extra == 'reproduction'", specifier = ">=3.10.8" },
+    { name = "matplotlib", specifier = ">=3.10.8" },
 ]
-provides-extras = ["reproduction"]
 
 [package.metadata.requires-dev]
 test = [

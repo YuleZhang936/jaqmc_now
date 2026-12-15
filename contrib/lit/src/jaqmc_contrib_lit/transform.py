@@ -4,8 +4,59 @@
 
 """Lorentz integral transform helpers for direct NQS response calculations."""
 
+from dataclasses import dataclass
+
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
+
+
+@dataclass(frozen=True)
+class LITBlockStatistics:
+    """Mean and correlated Monte Carlo uncertainty from matched blocks."""
+
+    mean: NDArray[np.float64]
+    covariance: NDArray[np.float64]
+    standard_error: NDArray[np.float64]
+    block_count: int
+
+
+def lit_block_statistics(block_estimates: ArrayLike) -> LITBlockStatistics:
+    """Estimate covariance of a signed-LIT mean from matched blocks."""
+    values = np.asarray(block_estimates, dtype=np.float64)
+    if values.ndim < 2:
+        msg = (
+            "block_estimates must have at least observation and block "
+            f"dimensions, got {values.shape}"
+        )
+        raise ValueError(msg)
+    block_count = int(values.shape[-1])
+    if block_count < 2:
+        msg = "at least two matched blocks are required for a covariance estimate"
+        raise ValueError(msg)
+    if values.shape[-2] < 1:
+        msg = "block_estimates must contain at least one observation"
+        raise ValueError(msg)
+    if not np.all(np.isfinite(values)):
+        msg = "block_estimates must contain only finite values"
+        raise ValueError(msg)
+
+    mean = np.mean(values, axis=-1)
+    centered = values - mean[..., np.newaxis]
+    covariance = np.einsum(
+        "...ib,...jb->...ij",
+        centered,
+        centered,
+        optimize=True,
+    ) / (block_count * (block_count - 1))
+    standard_error = np.sqrt(
+        np.maximum(np.diagonal(covariance, axis1=-2, axis2=-1), 0.0)
+    )
+    return LITBlockStatistics(
+        mean=mean,
+        covariance=covariance,
+        standard_error=standard_error,
+        block_count=block_count,
+    )
 
 
 def lit_from_poles(

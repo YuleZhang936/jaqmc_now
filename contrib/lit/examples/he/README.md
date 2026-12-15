@@ -1,17 +1,9 @@
 # He z-axis LIT input example
 
-This directory contains the inputs and executable scripts for an end-to-end He
-electric-dipole LIT calculation. No checkpoints, raw spectra, logs, fitted
-results, tables, reports, or figures are checked in.
-
-## Contents
-
-- `config/ground.yml`: He ground-state training configuration.
-- `config/lit.yml`: eight-GPU z-axis LIT configuration.
-- `config/invert.yml`: one-pole, constant-background inversion configuration.
-- `scripts/run_calculation.sh`: ground-state and LIT GPU calculation.
-- `scripts/reproduce_postprocessing.sh`: inversion, tables, report, and figures.
-- `scripts/post.py`: deterministic report and plotting code.
+The z-axis electric-dipole scan covers 0.750 to 1.500 Ha in steps of
+0.001 Ha, including both endpoints. The Lorentzian half-width is 0.01 Ha.
+The ground-state and response inputs are [ground.yml](config/ground.yml)
+and [lit.yml](config/lit.yml).
 
 All generated files are written under `runs/he_lit` by default. Set
 `JAQMC_LIT_RUN_ROOT` to use a different output directory.
@@ -22,7 +14,7 @@ From the JaQMC repository root:
 
 ```bash
 python -m pip install -e .
-python -m pip install -e "contrib/lit[reproduction]"
+python -m pip install -e contrib/lit
 ```
 
 The `jaqmc lit` command should then be visible in `jaqmc --help`.
@@ -37,25 +29,31 @@ jaqmc molecule train \
 jaqmc lit run \
   --yml contrib/lit/examples/he/config/lit.yml \
   --dry-run
-
-jaqmc lit invert \
-  --yml contrib/lit/examples/he/config/invert.yml \
-  --dry-run
 ```
 
 ## Run the calculation
 
 The configuration uses eight visible GPUs, 1024 response walkers per device,
-and a 601-point frequency grid. The full calculation is expensive.
+and a 751-point frequency grid. The full calculation is expensive.
 
 ```bash
 contrib/lit/examples/he/scripts/run_calculation.sh
 ```
 
-The script refuses to overwrite an existing run. Its primary outputs are:
+The script refuses to overwrite an existing run. The ground-state checkpoints
+and logs are in `runs/he_lit/ground`. The following files are in
+`runs/he_lit/lit`.
 
-- `runs/he_lit/ground`: ground-state checkpoints and logs.
-- `runs/he_lit/lit`: LIT checkpoints, logs, and `lit_spectrum.npz`.
+| File | Contents | Updated |
+| --- | --- | --- |
+| `lit_spectrum.csv` | Raw LIT, broadened response, statistical error and diagnostics | Each completed scan point |
+| `lit_spectrum.png` | Broadened response plotted against excitation energy | Each completed scan point |
+| `lit_spectrum.npz` | Complete raw spectrum, diagnostics and jackknife statistics | After all 751 points |
+
+The warm start and adaptive continuation precede the first CSV row.
+During the scan the log reports each new measurement and the largest
+sampled response so far. The plot contains only completed points.
+The live files survive an interruption but do not store optimizer state.
 
 Use `CUDA_VISIBLE_DEVICES` to select devices.
 
@@ -81,16 +79,3 @@ Pass the resulting checkpoint to `jaqmc lit run` with
 `lit.ground.checkpoint_path=runs/he_lit_custom_basis/ground`. The
 [molecular reference documentation](../../../../docs/systems/molecule/reference.md)
 covers other basis sets and solver options.
-
-## Run the postprocessing
-
-After the GPU calculation finishes:
-
-```bash
-contrib/lit/examples/he/scripts/reproduce_postprocessing.sh
-```
-
-This reads `runs/he_lit/lit/lit_spectrum.npz` and creates the inversion fit,
-CSV tables, Markdown report, and PNG/PDF figures under `runs/he_lit/post`.
-The inversion uses one pole, a constant background, ordinary unweighted least
-squares, and the 0.750--0.830 Ha fit window.

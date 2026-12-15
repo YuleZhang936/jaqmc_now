@@ -8,10 +8,8 @@ requires-python = ">=3.12"
 dependencies = [
     "click>=8.3.1",
     "jaqmc",
+    "matplotlib>=3.10.8",
 ]
-
-[project.optional-dependencies]
-reproduction = ["matplotlib>=3.10.8"]
 
 [project.entry-points."jaqmc.apps"]
 lit = "jaqmc_contrib_lit.cli:lit"

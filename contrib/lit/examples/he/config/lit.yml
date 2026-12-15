@@ -26,15 +26,15 @@ sampler:
   adapt_frequency: 100
 
 lit:
-  eta: 0.003
+  eta: 0.01
   axes: z
   output_filename: lit_spectrum.npz
 
   omega:
-    # Broad bound-state window below the first-principles He+ threshold.
+    # Bound states and continuum, spaced by 0.001 Ha including both endpoints.
     minimum: 0.750
-    maximum: 0.900
-    points: 601
+    maximum: 1.500
+    points: 751
 
   ground:
     checkpoint_path: runs/he_lit/ground

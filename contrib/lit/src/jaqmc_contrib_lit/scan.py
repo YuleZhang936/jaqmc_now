@@ -661,6 +661,7 @@ class ScanMixin:
                 omega=candidate_omega,
                 iterations=self.lit_config.continuation.iterations,
                 stage="continuation",
+                initial_stats=probe_stats,
                 **common,
             )
 

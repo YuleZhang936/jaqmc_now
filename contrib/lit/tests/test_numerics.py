@@ -7,8 +7,33 @@ from jaqmc_contrib_lit.optimization import (
     _lit_error_monitor,
     _solve_sr_direction_chunked,
 )
-from jaqmc_contrib_lit.transform import broadened_from_lit, lit_from_poles
+from jaqmc_contrib_lit.transform import (
+    broadened_from_lit,
+    lit_block_statistics,
+    lit_from_poles,
+)
 from jax import numpy as jnp
+
+
+def test_block_statistics_returns_covariance_of_mean() -> None:
+    blocks = np.asarray(
+        [
+            [[1.0, 2.0, 3.0, 4.0], [2.0, 4.0, 6.0, 8.0]],
+            [[3.0, 2.0, 1.0, 0.0], [4.0, 3.0, 2.0, 1.0]],
+        ]
+    )
+
+    stats = lit_block_statistics(blocks)
+
+    centered = blocks - np.mean(blocks, axis=-1, keepdims=True)
+    expected = np.einsum("aib,ajb->aij", centered, centered) / (4 * 3)
+    np.testing.assert_allclose(stats.mean, np.mean(blocks, axis=-1))
+    np.testing.assert_allclose(stats.covariance, expected)
+    np.testing.assert_allclose(
+        stats.standard_error,
+        np.sqrt(np.diagonal(expected, axis1=-2, axis2=-1)),
+    )
+    assert stats.block_count == 4
 
 
 def test_discrete_line_lit_matches_literal_lorentzian_sum():

@@ -46,6 +46,7 @@ from jaqmc_contrib_lit.pool import (
 )
 from jaqmc_contrib_lit.response import (
     LITSourceSums,
+    LITStats,
     ground_local_energy,
     local_action_ratio,
     molecular_electronic_dipole,
@@ -121,6 +122,7 @@ class TrainingMixin:
         omega: float,
         iterations: int,
         stage: str,
+        initial_stats: LITStats | None = None,
     ):
         """Optimize one frequency until its best held-out fidelity plateaus.
 
@@ -173,7 +175,9 @@ class TrainingMixin:
         response_params = initial_params
         update_carry = update_step.init_carry(rng, response_params)
         minimum_ess = self.lit_config.continuation.ess_fraction_minimum
-        initial_stats = jax.device_get(evaluate(response_params))
+        # Continuation probes already evaluate these parameters on this pool.
+        if initial_stats is None:
+            initial_stats = jax.device_get(evaluate(response_params))
         latest_stats = initial_stats
         initial_fidelity = float(jax.device_get(initial_stats.fidelity))
         best_params = None

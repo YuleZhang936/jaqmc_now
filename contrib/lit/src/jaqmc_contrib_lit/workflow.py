@@ -41,7 +41,6 @@ from jaqmc_contrib_lit.continuation_policy import (
     _source_pool_target_digest,
     _tree_content_digest,
 )
-from jaqmc_contrib_lit.inversion import lit_block_statistics
 from jaqmc_contrib_lit.optimization import _lit_error_monitor, _regularized_loss
 from jaqmc_contrib_lit.pool import _signed_lit_jackknife_pseudovalues
 from jaqmc_contrib_lit.scan import ScanMixin
@@ -51,10 +50,12 @@ from jaqmc_contrib_lit.sector import (
     _response_symmetry_policy,
 )
 from jaqmc_contrib_lit.source import SourceStageMixin
+from jaqmc_contrib_lit.spectrum import SpectrumPoint, SpectrumWriter
 from jaqmc_contrib_lit.state import (
     _ContinuationRecord,
 )
 from jaqmc_contrib_lit.training import TrainingMixin
+from jaqmc_contrib_lit.transform import lit_block_statistics
 
 logger = logging.LoggerAdapter(
     logging.getLogger(__name__), extra={"category": "response"}
@@ -153,6 +154,8 @@ class LITWorkflow(SourceStageMixin, TrainingMixin, ScanMixin, Workflow):
             parity_resolution.response_parity,
         )
 
+        output_path = self.save_path / self.lit_config.output_filename
+        spectrum = SpectrumWriter(output_path, len(omega))
         signed_lit = np.zeros((len(axes), len(omega)), dtype=np.float64)
         broadened = np.zeros_like(signed_lit)
         fidelity = np.zeros_like(signed_lit)
@@ -449,6 +452,7 @@ class LITWorkflow(SourceStageMixin, TrainingMixin, ScanMixin, Workflow):
                 len(omega),
             )
             omega_jackknife_blocks: list[np.ndarray] = []
+            target_probe = bridge_records[-1] if bridge_records else None
             for omega_pos, omega_value in enumerate(omega):
                 (
                     response_params,
@@ -471,6 +475,14 @@ class LITWorkflow(SourceStageMixin, TrainingMixin, ScanMixin, Workflow):
                     omega=float(omega_value),
                     iterations=self.lit_config.solver.iterations,
                     stage="spectrum",
+                    initial_stats=(
+                        target_probe.stats
+                        if omega_pos == 0
+                        and target_probe is not None
+                        and not target_probe.optimized
+                        and target_probe.omega == omega_value
+                        else None
+                    ),
                 )
                 stats, block_sums = self._lit_stats_chunked(
                     response_apply,
@@ -492,15 +504,14 @@ class LITWorkflow(SourceStageMixin, TrainingMixin, ScanMixin, Workflow):
                     )
                 )
                 host_stats = jax.device_get(stats)
-                omega_jackknife_blocks.append(
-                    _signed_lit_jackknife_pseudovalues(
-                        stats,
-                        block_sums,
-                        source_norm=axis_phi_norm,
-                        omega=float(omega_value),
-                        eta=float(self.lit_config.eta),
-                    )
+                blocks = _signed_lit_jackknife_pseudovalues(
+                    stats,
+                    block_sums,
+                    source_norm=axis_phi_norm,
+                    omega=float(omega_value),
+                    eta=float(self.lit_config.eta),
                 )
+                omega_jackknife_blocks.append(blocks)
                 signed_lit[axis_pos, omega_pos] = float(host_stats.signed_lit)
                 broadened[axis_pos, omega_pos] = float(host_stats.broadened)
                 fidelity[axis_pos, omega_pos] = float(host_stats.fidelity)
@@ -539,6 +550,23 @@ class LITWorkflow(SourceStageMixin, TrainingMixin, ScanMixin, Workflow):
                 correction_overlap[axis_pos, omega_pos] = complex(
                     host_stats.correction_overlap
                 )
+                spectrum.write(
+                    SpectrumPoint(
+                        axis=_AXIS_NAMES[axis],
+                        omega_ha=float(omega_value),
+                        eta_ha=self.lit_config.eta,
+                        signed_lit=float(host_stats.signed_lit),
+                        broadened=float(host_stats.broadened),
+                        signed_lit_standard_error=(
+                            float(np.std(blocks, ddof=1) / np.sqrt(blocks.size))
+                            if blocks.size > 1
+                            else None
+                        ),
+                        fidelity=float(host_stats.fidelity),
+                        reweight_ess_fraction=float(host_stats.reweight_ess_fraction),
+                        selected_iteration=int(selected_iteration[axis_pos, omega_pos]),
+                    )
+                )
             axis_jackknife_blocks.append(np.stack(omega_jackknife_blocks, axis=0))
 
         signed_lit_jackknife_blocks = np.stack(axis_jackknife_blocks, axis=0)
@@ -555,7 +583,6 @@ class LITWorkflow(SourceStageMixin, TrainingMixin, ScanMixin, Workflow):
                 "signed_lit_standard_error": block_statistics.standard_error,
             }
         total_broadened = np.sum(broadened, axis=0)
-        output_path = self.save_path / self.lit_config.output_filename
         _save_npz(
             output_path,
             backend="lit",
