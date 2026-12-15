@@ -52,6 +52,7 @@ cuda13-local = ["jax[cuda13-local]>=0.7.0"]
 
 [tool.uv.workspace]
 members = ["contrib/*"]
+exclude = ["contrib/lit"]
 
 [tool.uv]
 override-dependencies = ["setuptools==80.9.0"]

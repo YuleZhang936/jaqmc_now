@@ -1,9 +1,0 @@
-workflow:
-  save_path: runs/closed_shell/h2/spectrum
-lit:
-  ground:
-    checkpoint_path: runs/closed_shell/h2/ground
-  omega:
-    minimum: 0.4
-    maximum: 0.7
-    points: 1201

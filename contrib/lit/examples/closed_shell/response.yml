@@ -1,8 +1,0 @@
-workflow:
-  seed: 3842
-lit:
-  axes: z
-  eta: 0.003
-  response:
-    heads: 32
-    determinants: 16
