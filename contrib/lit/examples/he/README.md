@@ -33,8 +33,9 @@ jaqmc lit run \
 
 ## Run the calculation
 
-The configuration uses eight visible GPUs, 1024 response walkers per device,
-and a 751-point frequency grid. The full calculation is expensive.
+The configuration uses 1024 response walkers per visible device and a
+751-point frequency grid. Eight GPUs give a global batch of 8192 walkers.
+The full calculation is expensive.
 
 ```bash
 contrib/lit/examples/he/scripts/run_calculation.sh
@@ -51,8 +52,14 @@ and logs are in `runs/he_lit/ground`. The following files are in
 | `lit_spectrum.npz` | Complete raw spectrum, diagnostics and jackknife statistics | After all 751 points |
 
 The warm start and adaptive continuation precede the first CSV row.
+Every 100 iterations the optimizer logs cumulative wall time (`elapsed_s`)
+and time spent on held-out evaluations (`heldout_s`) for this stage.
+Source distillation and warm start also log the first update to capture
+compilation costs.
 During the scan the log reports each new measurement and the largest
-sampled response so far. The plot contains only completed points.
+sampled response so far. The CSV and NPZ include the number of iterations
+executed, seconds per point before output and elapsed time since LIT began.
+The plot contains only completed points.
 The live files survive an interruption but do not store optimizer state.
 
 Use `CUDA_VISIBLE_DEVICES` to select devices.

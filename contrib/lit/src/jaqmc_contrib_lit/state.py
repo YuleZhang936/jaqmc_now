@@ -3,13 +3,39 @@
 
 """Internal immutable state used by the LIT workflow."""
 
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from time import perf_counter
 from typing import Any, NamedTuple
 
 import jax
 import numpy as np
 
 from jaqmc_contrib_lit.response import LITStats
+
+
+@dataclass
+class _OptimizationTimer:
+    """Wall time for one optimization stage and its held-out evaluations."""
+
+    started: float = field(default_factory=perf_counter)
+    heldout_seconds: float = 0.0
+
+    @property
+    def elapsed_seconds(self) -> float:
+        return perf_counter() - self.started
+
+    def evaluate[P, S](self, evaluate: Callable[[P], S], params: P) -> S:
+        """Time validation after outstanding asynchronous updates finish.
+
+        Returns:
+            Held-out statistics transferred to the host.
+        """
+        jax.block_until_ready(params)
+        start = perf_counter()
+        stats = jax.device_get(evaluate(params))
+        self.heldout_seconds += perf_counter() - start
+        return stats
 
 
 class _SpringState(NamedTuple):

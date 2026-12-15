@@ -127,6 +127,26 @@ The CSV and PNG contain observations only. Resuming from a continuation
 checkpoint restores the bridge to the first reported frequency and starts
 the reported grid from its first point.
 
+## Timing
+
+Source distillation, warm start and each frequency optimization log cumulative
+wall time (`elapsed_s`) and the part spent on held-out evaluations
+(`heldout_s`). Each optimization resets both counters. Validation waits for
+pending parameter updates before its timer starts. With logging enabled,
+source distillation and warm start also report the first update, which can
+include JAX compilation and an initial evaluation. Differences between later
+log entries give the steady cost of updates and validation. The continuation
+summary reports `continuation_s` for the entire bridge, including its probes.
+
+The CSV and final NPZ record `executed_iterations` alongside the iteration
+selected for the spectrum. Each row's `point_seconds` covers optimization
+and estimation through error analysis, ending before the live files are
+written. The cumulative `elapsed_seconds` starts at the beginning of the LIT
+run and excludes the separate ground-state training command. The log
+estimates `axis_remaining_s` by multiplying the mean point time on this axis
+by the number of points left. This estimate excludes future output time and
+can change as the solver stops at different iterations.
+
 ## Execution model
 
 The He example optimizes at the warm-start frequency for 1,500 updates.

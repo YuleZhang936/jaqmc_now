@@ -20,8 +20,22 @@ def test_spectrum_updates_after_each_point(
     table = tmp_path / "scan.csv"
     plot = tmp_path / "scan.png"
     caplog.set_level(logging.INFO)
-    first = SpectrumPoint("z", 0.75, 0.01, 10.0, 0.1 / np.pi, None, 0.98, 0.84, 20)
+    first = SpectrumPoint(
+        axis="z",
+        omega_ha=0.75,
+        eta_ha=0.01,
+        signed_lit=10.0,
+        broadened=0.1 / np.pi,
+        signed_lit_standard_error=None,
+        fidelity=0.98,
+        reweight_ess_fraction=0.84,
+        selected_iteration=20,
+        executed_iterations=30,
+        point_seconds=15.0,
+        elapsed_seconds=90.0,
+    )
     writer.write(first)
+    assert "axis_remaining_s=15.0" in caplog.text
     with table.open() as stream:
         rows = list(csv.DictReader(stream))
     assert len(rows) == 1
@@ -31,6 +45,7 @@ def test_spectrum_updates_after_each_point(
 
     writer.write(first._replace(omega_ha=0.751, signed_lit=-1, broadened=-0.01 / np.pi))
     assert "max_so_far_omega=0.75000000" in caplog.messages[-1]
+    assert "axis_remaining_s=0.0" in caplog.messages[-1]
     assert plot.read_bytes() != original
     writer.write(first._replace(axis="x", signed_lit=3, broadened=0.03 / np.pi))
     with table.open() as stream:
@@ -90,9 +105,17 @@ def test_scan_csv_matches_final_archive(tmp_path: Path) -> None:
             "broadened",
             "signed_lit_standard_error",
             "fidelity",
+            "point_seconds",
+            "elapsed_seconds",
+            "executed_iterations",
         ):
             assert np.all(np.isfinite(rows[field]))
             np.testing.assert_allclose(rows[field], raw[field][0])
+        np.testing.assert_array_equal(rows["executed_iterations"], [1, 1])
+        assert np.all(rows["point_seconds"] > 0)
+        assert np.all(
+            np.diff(rows["elapsed_seconds"], prepend=0) >= rows["point_seconds"]
+        )
         np.testing.assert_allclose(
             rows["broadened"], 0.01 * rows["signed_lit"] / np.pi, rtol=1e-6
         )

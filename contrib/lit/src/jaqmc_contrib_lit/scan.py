@@ -651,6 +651,7 @@ class ScanMixin:
                 response_params,
                 current_stats,
                 selected_iteration,
+                _,
                 rng,
             ) = self._optimize_lit_frequency(
                 update_step,

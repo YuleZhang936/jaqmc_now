@@ -27,6 +27,9 @@ class SpectrumPoint(NamedTuple):
     fidelity: float
     reweight_ess_fraction: float
     selected_iteration: int
+    executed_iterations: int
+    point_seconds: float
+    elapsed_seconds: float
 
 
 def _publish(path: UPath, data: bytes) -> None:
@@ -62,10 +65,12 @@ class SpectrumWriter:
         _publish(self.csv_path, table.getvalue().encode())
 
         peak = max(points, key=lambda sample: sample.broadened)
+        mean_seconds = sum(p.point_seconds for p in points) / len(points)
         logger.info(
             "axis=%s spectrum_point=%d/%d omega=%.8f signed_lit=%.9e "
             "broadened=%.9e fidelity=%.6f ess=%.3f "
-            "max_so_far_omega=%.8f max_so_far_broadened=%.9e",
+            "max_so_far_omega=%.8f max_so_far_broadened=%.9e "
+            "iterations=%d point_s=%.3f elapsed_s=%.3f axis_remaining_s=%.1f",
             point.axis,
             len(points),
             self.points_per_axis,
@@ -76,6 +81,10 @@ class SpectrumWriter:
             point.reweight_ess_fraction,
             peak.omega_ha,
             peak.broadened,
+            point.executed_iterations,
+            point.point_seconds,
+            point.elapsed_seconds,
+            mean_seconds * (self.points_per_axis - len(points)),
         )
         try:
             self._plot(point)

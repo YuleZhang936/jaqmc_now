@@ -60,6 +60,7 @@ from jaqmc_contrib_lit.sector import (
 from jaqmc_contrib_lit.state import (
     _AtomicParityResolution,
     _FidelityPlateauTracker,
+    _OptimizationTimer,
     _SourceDistillationStats,
     _SpringState,
 )
@@ -1098,22 +1099,21 @@ class SourceStageMixin:
             update_kernel = jax.jit(update_impl)
 
         def evaluate(params):
-            return jax.device_get(
-                self._evaluate_source_distillation(
-                    response_apply,
-                    params,
-                    ground_logpsi,
-                    ground_params,
-                    eval_pool,
-                    axis=axis,
-                    source_center=source_center,
-                )
+            return self._evaluate_source_distillation(
+                response_apply,
+                params,
+                ground_logpsi,
+                ground_params,
+                eval_pool,
+                axis=axis,
+                source_center=source_center,
             )
 
         params = initial_params
         flat_params, _ = ravel_pytree(params)
         spring_previous = jnp.zeros_like(flat_params)
-        initial_stats = evaluate(params)
+        timer = _OptimizationTimer()
+        initial_stats = timer.evaluate(evaluate, params)
         if not _finite_source_distillation_stats(initial_stats):
             raise RuntimeError(
                 f"axis={_AXIS_NAMES[axis]} source distillation has invalid "
@@ -1166,17 +1166,15 @@ class SourceStageMixin:
             completed = iteration + 1
             candidate_stats = None
             if completed % selection_interval == 0 or completed in forced_evaluations:
-                candidate_stats = evaluate(params)
+                candidate_stats = timer.evaluate(evaluate, params)
                 if _finite_source_distillation_stats(candidate_stats) and float(
                     candidate_stats.loss
                 ) < float(best_stats.loss):
                     best_params = params
                     best_stats = candidate_stats
                     best_iteration = completed
-            if (
-                self.lit_config.solver.log_interval > 0
-                and completed % self.lit_config.solver.log_interval == 0
-            ):
+            log_interval = self.lit_config.solver.log_interval
+            if log_interval > 0 and (completed == 1 or completed % log_interval == 0):
                 host_train, host_diagnostics = jax.device_get(
                     (train_stats, diagnostics)
                 )
@@ -1185,7 +1183,7 @@ class SourceStageMixin:
                     "train_loss=%.6e train_fidelity=%.6f "
                     "train_reverse_kl=%.6e train_ess=%.3f best_iter=%d "
                     "best_loss=%.6e best_fidelity=%.6f best_reverse_kl=%.6e "
-                    "best_ess=%.3f",
+                    "best_ess=%.3f elapsed_s=%.3f heldout_s=%.3f",
                     _AXIS_NAMES[axis],
                     completed,
                     float(host_train.loss),
@@ -1197,6 +1195,8 @@ class SourceStageMixin:
                     float(best_stats.fidelity),
                     float(best_stats.reverse_kl),
                     float(best_stats.reweight_ess_fraction),
+                    timer.elapsed_seconds,
+                    timer.heldout_seconds,
                 )
                 _log_spring_optimizer_diagnostics(
                     host_diagnostics,
@@ -1218,7 +1218,7 @@ class SourceStageMixin:
             "axis=%s stage=source_distillation selected_iter=%d/%d "
             "heldout_loss=%.6e fidelity=%.6f reverse_kl=%.6e ess=%.3f "
             "invalid=%.3e initial_fidelity=%.6f fidelity_gain=%+.6e "
-            "stop_reason=%s",
+            "stop_reason=%s elapsed_s=%.3f heldout_s=%.3f",
             _AXIS_NAMES[axis],
             best_iteration,
             executed_iterations,
@@ -1230,5 +1230,7 @@ class SourceStageMixin:
             float(initial_stats.fidelity),
             float(best_stats.fidelity) - float(initial_stats.fidelity),
             stop_reason,
+            timer.elapsed_seconds,
+            timer.heldout_seconds,
         )
         return best_params, rng

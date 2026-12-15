@@ -63,6 +63,7 @@ from jaqmc_contrib_lit.sector import (
 from jaqmc_contrib_lit.state import (
     _FidelityPlateauTracker,
     _LITUpdateCarry,
+    _OptimizationTimer,
     _SpringState,
 )
 
@@ -136,7 +137,7 @@ class TrainingMixin:
 
         Returns:
             Best parameters, their held-out statistics, selected iteration,
-            and the next random key.
+            executed iterations, and the next random key.
 
         Raises:
             ValueError: If the iteration budget is not positive.
@@ -172,12 +173,13 @@ class TrainingMixin:
         executed_iterations = maximum_iterations
         stop_reason = "max_budget"
 
+        timer = _OptimizationTimer()
         response_params = initial_params
         update_carry = update_step.init_carry(rng, response_params)
         minimum_ess = self.lit_config.continuation.ess_fraction_minimum
         # Continuation probes already evaluate these parameters on this pool.
         if initial_stats is None:
-            initial_stats = jax.device_get(evaluate(response_params))
+            initial_stats = timer.evaluate(evaluate, response_params)
         latest_stats = initial_stats
         initial_fidelity = float(jax.device_get(initial_stats.fidelity))
         best_params = None
@@ -227,7 +229,7 @@ class TrainingMixin:
             )
             candidate_stats = None
             if should_select:
-                candidate_stats = jax.device_get(evaluate(response_params))
+                candidate_stats = timer.evaluate(evaluate, response_params)
                 latest_stats = candidate_stats
                 candidate_selectable = _is_selectable_lit_checkpoint(
                     candidate_stats,
@@ -246,9 +248,11 @@ class TrainingMixin:
                     best_params = response_params
                     best_stats = candidate_stats
                     best_iteration = completed
-            if (
-                self.lit_config.solver.log_interval > 0
-                and completed % self.lit_config.solver.log_interval == 0
+            # Separate the first compiled update from steady-state intervals.
+            log_interval = self.lit_config.solver.log_interval
+            if log_interval > 0 and (
+                (stage == "warm_start" and completed == 1)
+                or completed % log_interval == 0
             ):
                 reported_stats = best_stats if best_stats is not None else latest_stats
                 host_train_stats, host_optimizer_diagnostics = jax.device_get(
@@ -258,7 +262,7 @@ class TrainingMixin:
                     "axis=%s stage=%s omega=%.6f iter=%d train_loss=%.6e "
                     "train_fidelity=%.6f train_reverse_kl=%.6e train_ess=%.3f "
                     "best_iter=%d best_fidelity=%.6f best_reverse_kl=%.6e "
-                    "best_ess=%.3f",
+                    "best_ess=%.3f elapsed_s=%.3f heldout_s=%.3f",
                     _AXIS_NAMES[axis],
                     stage,
                     float(omega),
@@ -271,6 +275,8 @@ class TrainingMixin:
                     float(reported_stats.fidelity),
                     float(reported_stats.reverse_kl),
                     float(reported_stats.reweight_ess_fraction),
+                    timer.elapsed_seconds,
+                    timer.heldout_seconds,
                 )
                 _log_spring_optimizer_diagnostics(
                     host_optimizer_diagnostics,
@@ -337,7 +343,7 @@ class TrainingMixin:
             "axis=%s stage=%s omega=%.6f selected_iter=%d/%d "
             "heldout_loss=%.6e fidelity=%.6f reverse_kl=%.6e "
             "ess=%.3f initial_fidelity=%.6f fidelity_gain=%+.6e "
-            "stop_reason=%s required_ess=%.3f",
+            "stop_reason=%s required_ess=%.3f elapsed_s=%.3f heldout_s=%.3f",
             _AXIS_NAMES[axis],
             stage,
             float(omega),
@@ -351,8 +357,10 @@ class TrainingMixin:
             float(best_stats.fidelity) - initial_fidelity,
             stop_reason,
             minimum_ess,
+            timer.elapsed_seconds,
+            timer.heldout_seconds,
         )
-        return best_params, best_stats, best_iteration, rng
+        return best_params, best_stats, best_iteration, executed_iterations, rng
 
     def _warm_start_axis(
         self,
@@ -368,7 +376,7 @@ class TrainingMixin:
             or self.lit_config.solver.warm_start_iterations <= 0
         ):
             return response_params, None, 0, rng
-        result = self._optimize_lit_frequency(
+        params, stats, selected, _, rng = self._optimize_lit_frequency(
             update_step,
             response_params,
             train_pool,
@@ -379,18 +387,18 @@ class TrainingMixin:
             stage="warm_start",
             **kwargs,
         )
-        if result[1] is not None:
+        if stats is not None:
             logger.info(
                 "axis=%s warm_start omega=%.6f iterations=%d "
                 "selected_iter=%d fidelity=%.6f reverse_kl=%.6e",
                 _AXIS_NAMES[kwargs["axis"]],
                 float(self.lit_config.solver.warm_start_omega),
                 self.lit_config.solver.warm_start_iterations,
-                result[2],
-                float(result[1].fidelity),
-                float(result[1].reverse_kl),
+                selected,
+                float(stats.fidelity),
+                float(stats.reverse_kl),
             )
-        return result
+        return params, stats, selected, rng
 
     def _resolve_lit_ground_state(self, example, ground_rng):
         fallback_ground_params = self.wf.init_params(example, ground_rng)

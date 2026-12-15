@@ -68,7 +68,7 @@ def test_adaptive_continuation_bisects_and_propagates_accepted_bridges():
         **_kwargs,
     ):
         optimization_starts.append(float(response_params))
-        return jnp.asarray(omega), _bridge_stats(1.0), 1, rng
+        return jnp.asarray(omega), _bridge_stats(1.0), 1, 1, rng
 
     workflow._evaluate_lit_checkpoint = evaluate
     workflow._optimize_lit_frequency = optimize
@@ -103,14 +103,17 @@ def test_adaptive_continuation_bisects_and_propagates_accepted_bridges():
     assert not records[-1].optimized
 
 
-def _checkpoint_inputs(config: LITConfig):
+def _checkpoint_inputs(
+    config: LITConfig, *, eval_x: float = 0.4
+) -> tuple[dict[str, jax.Array], dict[str, jax.Array], tuple[str, str]]:
     response_params = {"w": jnp.asarray([1.0 + 2.0j])}
     ground_params = {"g": jnp.asarray([3.0])}
-    digest_args = dict(
+    digests = _continuation_checkpoint_digests(
+        config,
         response_params=response_params,
         ground_params=ground_params,
         train_pool={"electrons": jnp.asarray([[0.1, 0.2, 0.3]])},
-        eval_pool={"electrons": jnp.asarray([[0.4, 0.5, 0.6]])},
+        eval_pool={"electrons": jnp.asarray([[eval_x, 0.5, 0.6]])},
         axis=0,
         source_center=0.0,
         source_norm=1.0,
@@ -120,8 +123,7 @@ def _checkpoint_inputs(config: LITConfig):
         target_omega=0.4,
         spectrum_omega=np.asarray([0.4, 0.5]),
     )
-    digests = _continuation_checkpoint_digests(config, **digest_args)
-    return response_params, ground_params, digest_args, digests
+    return response_params, ground_params, digests
 
 
 def test_continuation_checkpoint_round_trip_revalidates_for_resume(tmp_path):
@@ -129,7 +131,7 @@ def test_continuation_checkpoint_round_trip_revalidates_for_resume(tmp_path):
     config = LITConfig()
     config.solver.warm_start_omega = 0.0
     config.continuation.ess_fraction_minimum = 0.05
-    response_params, ground_params, _, digests = _checkpoint_inputs(config)
+    response_params, ground_params, digests = _checkpoint_inputs(config)
     state_fingerprint, full_digest = digests
     stats = _empty_lit_stats()._replace(
         loss=jnp.asarray(0.005),
@@ -177,7 +179,7 @@ def test_continuation_checkpoint_round_trip_revalidates_for_resume(tmp_path):
     restore_config.solver.warm_start_omega = 0.0
     restore_config.continuation.ess_fraction_minimum = 0.05
     restore_config.continuation.restore_path = str(old_run)
-    _, _, _, restore_digests = _checkpoint_inputs(restore_config)
+    _, _, restore_digests = _checkpoint_inputs(restore_config)
     workflow = object.__new__(LITWorkflow)
     workflow.config = WorkflowConfig(save_path=str(tmp_path / "new"))
     workflow.lit_config = restore_config
@@ -215,21 +217,15 @@ def test_continuation_checkpoint_round_trip_revalidates_for_resume(tmp_path):
 
 def test_continuation_fingerprint_ignores_policy_but_binds_ansatz_and_pool():
     baseline = LITConfig()
-    _, _, digest_args, baseline_digests = _checkpoint_inputs(baseline)
+    _, _, baseline_digests = _checkpoint_inputs(baseline)
     policy_change = LITConfig()
     policy_change.solver.plateau_patience_iterations = 500
     ansatz_change = LITConfig()
     ansatz_change.ansatz.determinants = 32
 
-    policy_digests = _continuation_checkpoint_digests(policy_change, **digest_args)
-    ansatz_digests = _continuation_checkpoint_digests(ansatz_change, **digest_args)
-    changed_pool_digests = _continuation_checkpoint_digests(
-        baseline,
-        **{
-            **digest_args,
-            "eval_pool": {"electrons": jnp.asarray([[999.0]])},
-        },
-    )
+    _, _, policy_digests = _checkpoint_inputs(policy_change)
+    _, _, ansatz_digests = _checkpoint_inputs(ansatz_change)
+    _, _, changed_pool_digests = _checkpoint_inputs(baseline, eval_x=999.0)
 
     assert policy_digests[0] == baseline_digests[0]
     assert policy_digests[1] != baseline_digests[1]

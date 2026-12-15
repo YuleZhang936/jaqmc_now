@@ -102,6 +102,7 @@ class LITWorkflow(SourceStageMixin, TrainingMixin, ScanMixin, Workflow):
         self._run_serial_scan()
 
     def _run_serial_scan(self) -> None:
+        run_start = time.perf_counter()
         axes = _axis_indices(self.lit_config.axes)
         omega = self._omega_grid()
         seed = self.config.seed if self.config.seed is not None else int(time.time())
@@ -174,6 +175,9 @@ class LITWorkflow(SourceStageMixin, TrainingMixin, ScanMixin, Workflow):
         reweight_max_fraction = np.zeros_like(signed_lit)
         invalid_sample_fraction = np.zeros_like(signed_lit)
         selected_iteration = np.zeros_like(signed_lit, dtype=np.int64)
+        executed_iterations = np.zeros_like(selected_iteration)
+        point_seconds = np.zeros_like(signed_lit)
+        elapsed_seconds = np.zeros_like(signed_lit)
         normalization = np.zeros((len(axes), len(omega)), dtype=np.complex128)
         correction_overlap = np.zeros_like(normalization)
         source_centers = np.zeros(len(axes), dtype=np.float64)
@@ -408,6 +412,7 @@ class LITWorkflow(SourceStageMixin, TrainingMixin, ScanMixin, Workflow):
                     warm_start_selected_iteration[axis_pos]
                 ),
             )
+            bridge_start = time.perf_counter()
             response_params, _, bridge_records, rng = self._continue_lit_to_spectrum(
                 update_step,
                 response_params,
@@ -446,18 +451,22 @@ class LITWorkflow(SourceStageMixin, TrainingMixin, ScanMixin, Workflow):
                 continuation_min_step_override.append(record.min_step_override)
             logger.info(
                 "axis=%s frequency_continuation=serial bridge_points=%d "
-                "spectrum_points=%d",
+                "spectrum_points=%d continuation_s=%.3f elapsed_s=%.3f",
                 _AXIS_NAMES[axis],
                 sum(record.optimized for record in bridge_records),
                 len(omega),
+                time.perf_counter() - bridge_start,
+                time.perf_counter() - run_start,
             )
             omega_jackknife_blocks: list[np.ndarray] = []
             target_probe = bridge_records[-1] if bridge_records else None
             for omega_pos, omega_value in enumerate(omega):
+                point_start = time.perf_counter()
                 (
                     response_params,
                     _,
                     selected_iteration[axis_pos, omega_pos],
+                    executed_iterations[axis_pos, omega_pos],
                     rng,
                 ) = self._optimize_lit_frequency(
                     update_step,
@@ -550,6 +559,9 @@ class LITWorkflow(SourceStageMixin, TrainingMixin, ScanMixin, Workflow):
                 correction_overlap[axis_pos, omega_pos] = complex(
                     host_stats.correction_overlap
                 )
+                measured = time.perf_counter()
+                point_seconds[axis_pos, omega_pos] = measured - point_start
+                elapsed_seconds[axis_pos, omega_pos] = measured - run_start
                 spectrum.write(
                     SpectrumPoint(
                         axis=_AXIS_NAMES[axis],
@@ -565,6 +577,11 @@ class LITWorkflow(SourceStageMixin, TrainingMixin, ScanMixin, Workflow):
                         fidelity=float(host_stats.fidelity),
                         reweight_ess_fraction=float(host_stats.reweight_ess_fraction),
                         selected_iteration=int(selected_iteration[axis_pos, omega_pos]),
+                        executed_iterations=int(
+                            executed_iterations[axis_pos, omega_pos]
+                        ),
+                        point_seconds=point_seconds[axis_pos, omega_pos],
+                        elapsed_seconds=elapsed_seconds[axis_pos, omega_pos],
                     )
                 )
             axis_jackknife_blocks.append(np.stack(omega_jackknife_blocks, axis=0))
@@ -609,6 +626,9 @@ class LITWorkflow(SourceStageMixin, TrainingMixin, ScanMixin, Workflow):
             reweight_max_fraction=reweight_max_fraction,
             invalid_sample_fraction=invalid_sample_fraction,
             selected_iteration=selected_iteration,
+            executed_iterations=executed_iterations,
+            point_seconds=point_seconds,
+            elapsed_seconds=elapsed_seconds,
             normalization=normalization,
             correction_overlap=correction_overlap,
             ground_energy=ground_energy,
@@ -727,6 +747,9 @@ class LITWorkflow(SourceStageMixin, TrainingMixin, ScanMixin, Workflow):
             **uncertainty_output,
         )
         self._log_lit_summary(str(output_path), fidelity)
+        logger.info(
+            "LIT run completed in %.3f seconds", time.perf_counter() - run_start
+        )
 
     def _omega_grid(self) -> np.ndarray:
         return _lit_omega_grid(self.lit_config)
